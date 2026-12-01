@@ -919,8 +919,8 @@ USER_PROFILE_FILE = Path("data/user_profile.json")
 
 def get_default_profile():
     return {
-        "name": "Julián F.",
-        "email": "julian.admin@stratix.io",
+        "name": "Admin",
+        "email": "admin@example.com",
         "avatar_url": "https://api.dicebear.com/7.x/bottts/svg?seed=stratix-master",
         "role": "Super Administrador & Fundador",
         "is_admin": True,
@@ -990,6 +990,9 @@ from backend.licenses import install_license_routes
 install_license_routes(app)
 
 # Frontend routing: /landing (Marketing SaaS), /app (Platform), / (Landing with direct access)
+from backend.perps.routes import install_perps_routes
+install_perps_routes(app)
+
 frontend_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "frontend"))
 
 @app.get("/landing", response_class=FileResponse)
