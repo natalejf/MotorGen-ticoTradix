@@ -97,7 +97,7 @@
             EvaluateEntrySignals(signal==1,signal==-1);
         }
         private bool RocketGridOrder(Order o) {return o!=null&&(o.Name.StartsWith("ROCKET_LIMIT_")||o.Name.StartsWith("ROCKET_STOP_"));}
-        private void RocketCancelGrid(Account acc) {var orders=acc.Orders.Cast<Order>().Where(o=>Instrument!=null&&o.Instrument.FullName==Instrument.FullName&&RocketGridOrder(o)&&EngineWorking(o)).ToArray();if(orders.Length>0)QueueCancel(acc,orders);}
+        private void RocketCancelGrid(Account acc) {var orders=SafeOrders(acc).Where(o=>Instrument!=null&&o.Instrument.FullName==Instrument.FullName&&RocketGridOrder(o)&&EngineWorking(o)).ToArray();if(orders.Length>0)QueueCancel(acc,orders);}
         private void RocketExecution(ExecutionEventArgs e) {
             if(e.Execution==null||e.Execution.Order==null||e.Execution.Account==null)return;
             string accName=e.Execution.Account.Name;
@@ -105,7 +105,9 @@
             var order=e.Execution.Order;
             if(RocketGridOrder(order))basket.Used.Add(order.Name);
             if(order.Name.StartsWith("ROCKET_TP_",StringComparison.OrdinalIgnoreCase)||order.Name.StartsWith("ROCKET_SL_",StringComparison.OrdinalIgnoreCase)){
-                basket.Closing=true;RocketCancelGrid(e.Execution.Account);
+                RocketCancelGrid(e.Execution.Account);
+                // Only force closing when TP/SL finished filling (not on partial fills, so Limit TP fills completely at target price).
+                if(order.OrderState==OrderState.Filled||order.Filled>=order.Quantity)basket.Closing=true;
             }
             RocketSave();
         }
@@ -113,24 +115,26 @@
             if(Instrument==null)return;
             foreach(string name in groupAccounts)try {
                 AccountRiskSettings s;if(!accountsConfig.TryGetValue(name,out s))continue;var acc=GetAccountCached(name);if(acc==null)continue;
-                var p=acc.Positions.Cast<Position>().FirstOrDefault(x=>x.Instrument.FullName==Instrument.FullName&&x.MarketPosition!=MarketPosition.Flat);
+                var ordersSnap=SafeOrders(acc);
+                var p=SafePositions(acc).FirstOrDefault(x=>x.Instrument.FullName==Instrument.FullName&&x.MarketPosition!=MarketPosition.Flat);
                 RocketBasket b;if(!rocketBaskets.TryGetValue(name,out b)){b=new RocketBasket();rocketBaskets[name]=b;}
-                foreach(var o in acc.Orders.Cast<Order>().Where(o=>o.Instrument.FullName==Instrument.FullName&&RocketGridOrder(o)&&EngineWorking(o)))b.Grid[o.Name]=o;
+                foreach(var o in ordersSnap.Where(o=>o.Instrument.FullName==Instrument.FullName&&RocketGridOrder(o)&&EngineWorking(o)))b.Grid[o.Name]=o;
                 if(!CanManageCandle(acc,Instrument)){RocketCancelGrid(acc);if(p!=null&&candleOwnedAccounts.Contains(name)&&s.DailyStatus=="EN PROCESO"&&s.Status=="EN PROCESO")PauseEntries("OWNERSHIP_CONFLICT","RocketPass no gestionará una posición mezclada: "+name);continue;}
                 double cash=acc.Get(AccountItem.CashValue,Currency.UsDollar),equity=cash+acc.Get(AccountItem.UnrealizedProfitLoss,Currency.UsDollar);
                 string day=DateTime.UtcNow.AddHours(-3).ToString("yyyyMMdd");
                 if(s.DailyStartBalance<=0 || s.LastResetDate!=day){s.LastResetDate=day;s.DailyStartBalance=cash;s.StartBalance=cash;s.DailyCommissions=0;s.DailyStatus="EN PROCESO";SaveConfiguration();}
-                double dailyComm=s.NinjaTraderHandlesCommissions?0:s.DailyCommissions;
+                bool isSimAcc=acc.Name.StartsWith("Sim",StringComparison.OrdinalIgnoreCase);
+                double dailyComm=(isSimAcc||s.NinjaTraderHandlesCommissions)?0.0:s.DailyCommissions;
                 int openQty=p==null?0:p.Quantity;
-                double commPerRt=s.CommissionPerContract>0?s.CommissionPerContract*2.0:4.50;
-                double closeCommEst=openQty*commPerRt+(openQty>0?Instrument.MasterInstrument.TickSize*Instrument.MasterInstrument.PointValue*openQty*2.0:0);
+                double closeCommEst=(isSimAcc||s.NinjaTraderHandlesCommissions)?0.0:(openQty*(s.CommissionPerContract>0?s.CommissionPerContract*2.0:0.0));
                 double dailyFloating=equity-s.DailyStartBalance-dailyComm;
                 double dailyRealized=cash-s.DailyStartBalance-dailyComm;
                 bool hasActivity=p!=null||s.SessionRealizedPnl!=0||s.TradesClosed>0;
                 if(hasActivity&&s.DailyStatus=="EN PROCESO") {
-                    if((s.Target>0&&(dailyRealized>=s.Target||(p!=null&&dailyFloating>=s.Target+closeCommEst)))||(s.DailyProfitLimit>0&&(dailyRealized>=s.DailyProfitLimit||(p!=null&&dailyFloating>=s.DailyProfitLimit+closeCommEst)))){
+                    // Mark PASS only on realized profit (when flat or realized >= target) so Limit TP is not cancelled early by a market Flatten.
+                    if((s.Target>0&&dailyRealized>=s.Target)||(s.DailyProfitLimit>0&&dailyRealized>=s.DailyProfitLimit)){
                         s.Status="PASS";s.DailyStatus="TARGET_REACHED";s.Enabled=false;b.Closing=true;
-                        Print("RocketPass: [TARGET NETO >= "+N(s.Target)+"] Cuenta "+name+" alcanzó objetivo ($"+dailyFloating.ToString("F2")+"). Deshabilitada, continuando con la siguiente cuenta...");
+                        Print("RocketPass: [TARGET NETO >= "+N(s.Target)+"] Cuenta "+name+" alcanzó objetivo realizado ($"+dailyRealized.ToString("F2")+"). Deshabilitada, continuando con la siguiente cuenta...");
                         SaveConfiguration();
                     }
                     else if((s.MaxLoss>0&&(dailyRealized<=-s.MaxLoss||(p!=null&&dailyFloating<=-(s.MaxLoss-closeCommEst))))||(s.DailyLossLimit>0&&(dailyRealized<=-s.DailyLossLimit||(p!=null&&dailyFloating<=-(s.DailyLossLimit-closeCommEst))))){
@@ -140,9 +144,9 @@
                     }
                 }
                 if(b.Closing){
-                    RocketCancelGrid(acc);var entries=acc.Orders.Cast<Order>().Any(o=>o.Instrument.FullName==Instrument.FullName&&RocketGridOrder(o)&&EngineWorking(o));
-                    if(!entries&&p!=null){CancelTpSlOrders(acc,s);if(!acc.Orders.Cast<Order>().Any(o=>o.Instrument.FullName==Instrument.FullName&&EngineWorking(o)))QueueFlatten(acc,new[]{Instrument});}
-                    if(!entries&&p==null&&!acc.Orders.Cast<Order>().Any(o=>o.Instrument.FullName==Instrument.FullName&&EngineWorking(o))){
+                    RocketCancelGrid(acc);var entries=ordersSnap.Any(o=>o.Instrument.FullName==Instrument.FullName&&RocketGridOrder(o)&&EngineWorking(o));
+                    if(!entries&&p!=null){CancelTpSlOrders(acc,s);if(!ordersSnap.Any(o=>o.Instrument.FullName==Instrument.FullName&&EngineWorking(o)))QueueFlatten(acc,new[]{Instrument});}
+                    if(!entries&&p==null&&!ordersSnap.Any(o=>o.Instrument.FullName==Instrument.FullName&&EngineWorking(o))){
                         if(b.FlatAt==DateTime.MinValue)b.FlatAt=DateTime.UtcNow;
                         if((DateTime.UtcNow-b.FlatAt).TotalSeconds>=1){
                             b.Closing=false;b.FlatAt=DateTime.MinValue;b.Used.Clear();b.Grid.Clear();b.Quantity=0;
@@ -164,18 +168,20 @@
                 double grossLoss=Math.Max(tick*point*p.Quantity,loss-closeCommEst);
                 var protection=RocketMath.Protection(p.AveragePrice,p.Quantity,point,grossLoss,grossProfit,sign,tick);double sl=protection[0],tp=protection[1];
                 double quote=sign==1?Instrument.MarketData.Bid.Price:Instrument.MarketData.Ask.Price;
-                if(quote>0&&(sign*(quote-sl)<=0||sign*(tp-quote)<=0)){b.Closing=true;RocketSave();continue;}
+                if(quote>0&&sign*(quote-sl)<=0){b.Closing=true;RocketSave();continue;}
                 RocketProtection(acc,s,p,sl,tp);
                 if(!masterTradingEnabled||!s.Enabled){RocketCancelGrid(acc);continue;}
                 bool changed=b.Quantity!=p.Quantity||b.Average!=p.AveragePrice;b.Quantity=p.Quantity;b.Average=p.AveragePrice;
                 s.AvgEntryPrice=p.AveragePrice;s.TotalPositionSize=p.Quantity;s.Direction=sign==1?"LONG":"SHORT";
                 RocketLevels(acc,b,p,sl,false,rocketLimits,rocketSameSize?s.Lots:rocketLimitContracts,changed);
                 RocketLevels(acc,b,p,tp,true,rocketStops,rocketSameSize?s.Lots:rocketStopContracts,changed);
-            }catch(Exception ex){PauseEntries("ROCKET_ERROR",ex.Message);}
+            }catch(InvalidOperationException ex){Print("RocketPass: reintentando monitoreo por cambio concurrente de órdenes en "+name+": "+ex.Message);}
+            catch(Exception ex){PauseEntries("ROCKET_ERROR",ex.Message);}
         }
         private void RocketProtection(Account acc,AccountRiskSettings s,Position p,double sl,double tp) {
             if(s.SlOrder==null||s.TpOrder==null){
-                s.SlOrder=acc.Orders.Cast<Order>().FirstOrDefault(o=>o.Name=="ROCKET_SL_"+s.Name&&EngineWorking(o));s.TpOrder=acc.Orders.Cast<Order>().FirstOrDefault(o=>o.Name=="ROCKET_TP_"+s.Name&&EngineWorking(o));
+                var ordersSnap=SafeOrders(acc);
+                s.SlOrder=ordersSnap.FirstOrDefault(o=>o.Name=="ROCKET_SL_"+s.Name&&EngineWorking(o));s.TpOrder=ordersSnap.FirstOrDefault(o=>o.Name=="ROCKET_TP_"+s.Name&&EngineWorking(o));
             }
             var action=p.MarketPosition==MarketPosition.Long?OrderAction.Sell:OrderAction.Buy;
             if(s.SlOrder==null&&s.TpOrder==null){string oco="ROCKET_"+Guid.NewGuid().ToString("N");s.SlOrder=acc.CreateOrder(Instrument,action,OrderType.StopMarket,OrderEntry.Automated,TimeInForce.Gtc,p.Quantity,0,sl,oco,"ROCKET_SL_"+s.Name,DateTime.MinValue,null);s.TpOrder=acc.CreateOrder(Instrument,action,OrderType.Limit,OrderEntry.Automated,TimeInForce.Gtc,p.Quantity,tp,0,oco,"ROCKET_TP_"+s.Name,DateTime.MinValue,null);QueueSubmit(acc,new[]{s.SlOrder,s.TpOrder});return;}

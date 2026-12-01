@@ -150,6 +150,13 @@ class ExplorationConfigRequest(BaseModel):
     mv_preset: str = "balanced"
     mv_regimes: int = 3
 
+    # Evolutionary Brain v2 (Island Model + Pareto NSGA-II + Anti-Bloat)
+    island_model: bool = True
+    num_islands: int = 3
+    migration_interval: int = 5
+    use_pareto: bool = True
+    complexity_penalty: float = 0.03
+
 class UpdateDataRequest(BaseModel):
     symbol: Optional[str] = None
 
@@ -770,10 +777,26 @@ def validate_candidate(candidate_id: str, req: Optional[ValidateCandidateRequest
     # 3. Prop firm challenge evaluation
     pf_res = validation_suite.evaluate_prop_firm(strat, df)
 
+    # 4. Parameter Plateau (neighborhood sensitivity +/-10%/20%)
+    plateau_res = validation_suite.run_parameter_plateau(strat, df)
+
+    # 5. Monte Carlo + 1.5x execution cost stress
+    bt_res = backtester.run_backtest(strat, df, initial_deposit=10000.0)
+    mc_res = validation_suite.run_monte_carlo(
+        bt_res.trades,
+        initial_deposit=10000.0,
+        n_simulations=1000,
+        strategy=strat,
+        df=df,
+        cost_stress_mult=1.5,
+    )
+
     validation_data = {
         "walk_forward": wf_res,
         "multiverse": mv_res,
-        "prop_firm": pf_res
+        "prop_firm": pf_res,
+        "parameter_plateau": plateau_res,
+        "monte_carlo": mc_res,
     }
 
     if is_from_disk and rec:

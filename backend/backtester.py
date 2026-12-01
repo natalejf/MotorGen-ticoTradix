@@ -16,6 +16,17 @@ from typing import Dict, List, Tuple, Any, Optional
 from backend.indicators import indicator_engine
 from backend.strategy import Strategy, Condition
 from backend.data_manager import ALL_SYMBOLS as SUPPORTED_SYMBOLS
+from backend.numba_kernels import (
+    NUMBA_AVAILABLE,
+    EXIT_MODE_MAP,
+    ENTRY_TYPE_MAP,
+    SIZING_MODE_MAP,
+    MODELING_MODE_MAP,
+    AVG_MODE_MAP,
+    AVG_UNIT_MAP,
+    REASON_LABELS,
+    simulate_backtest_numba,
+)
 
 class BacktestResult:
     def __init__(
@@ -48,6 +59,53 @@ class Backtester:
         # Signal array cache: (df_fp, cond_fingerprint) -> bool ndarray
         self._sig_cache: Dict[Tuple, np.ndarray] = {}
         self._sig_max = 16384
+        # Pre-extracted contiguous OHLC + calendar arrays cache per DataFrame fingerprint
+        self._bar_cache: Dict[Tuple, Dict[str, Any]] = {}
+        self._bar_cache_max = 128
+
+    def _get_bar_arrays(self, df: pd.DataFrame) -> Dict[str, Any]:
+        fp = indicator_engine.df_fingerprint(df)
+        cached = self._bar_cache.get(fp)
+        if cached is not None:
+            return cached
+        idx = df.index
+        n = len(df)
+        opens = np.ascontiguousarray(df["Open"].to_numpy(dtype=np.float64))
+        highs = np.ascontiguousarray(df["High"].to_numpy(dtype=np.float64))
+        lows = np.ascontiguousarray(df["Low"].to_numpy(dtype=np.float64))
+        closes = np.ascontiguousarray(df["Close"].to_numpy(dtype=np.float64))
+        years = idx.year.to_numpy(dtype=np.int64)
+        months = idx.month.to_numpy(dtype=np.int64)
+        days = idx.day.to_numpy(dtype=np.int64)
+        day_ids = np.ascontiguousarray(years * 10000 + months * 100 + days, dtype=np.int64)
+        iso = idx.isocalendar()
+        week_ids = np.ascontiguousarray(
+            iso.year.to_numpy(dtype=np.int64) * 100 + iso.week.to_numpy(dtype=np.int64),
+            dtype=np.int64,
+        )
+        month_ids = np.ascontiguousarray(years * 12 + months, dtype=np.int64)
+        weekdays = np.ascontiguousarray(idx.weekday.to_numpy(dtype=np.int8))
+        hours = np.ascontiguousarray(idx.hour.to_numpy(dtype=np.int8))
+        time_strs = [str(t) for t in idx]
+        days_span = max((idx[-1] - idx[0]).days, 1) if n > 1 else 1
+        entry = {
+            "opens": opens,
+            "highs": highs,
+            "lows": lows,
+            "closes": closes,
+            "day_ids": day_ids,
+            "week_ids": week_ids,
+            "month_ids": month_ids,
+            "weekdays": weekdays,
+            "hours": hours,
+            "time_strs": time_strs,
+            "days_span": days_span,
+        }
+        if len(self._bar_cache) >= self._bar_cache_max:
+            for k in list(self._bar_cache.keys())[: max(1, self._bar_cache_max // 4)]:
+                del self._bar_cache[k]
+        self._bar_cache[fp] = entry
+        return entry
 
     # ------------------------------------------------------------------
     # CONDITION EVALUATION (with signal caching)
@@ -340,10 +398,11 @@ class Backtester:
         swap_long_per_lot: float = 0.0,
         swap_short_per_lot: float = 0.0,
         modeling_mode: str = "ohlc",  # "ohlc" | "open_prices" | "ohlc_m1" | "tick"
-        htf_df: Optional[pd.DataFrame] = None  # F: df del TF superior (confirmación MTF)
+        htf_df: Optional[pd.DataFrame] = None,  # F: df del TF superior (confirmación MTF)
+        lightweight: bool = False,
     ) -> BacktestResult:
         """
-        Executes simulated backtest bar-by-bar.
+        Executes simulated backtest bar-by-bar using Numba JIT kernel.
         modeling_mode:
           - ohlc: detect SL/TP touch inside bar via High/Low (default)
           - open_prices: evaluate exits only at bar open (fast pre-filter)
@@ -351,50 +410,48 @@ class Backtester:
             with 4 sub-steps per leg; resolves same-bar SL/TP touch order deterministically
           - tick: same intra-bar path with 10 sub-steps per leg (finest resolution)
         Entries keep bar-level fills (open/limit/stop) in all modes.
+        When lightweight=True, skips building trade/equity dict lists (metrics remain identical).
         """
-        capital = initial_deposit or self.default_initial_deposit
+        capital = float(initial_deposit or self.default_initial_deposit)
         sym_meta = df.attrs.get('symbol_metadata') or SUPPORTED_SYMBOLS.get(strategy.symbol, {
             "pip_size": 0.0001, "point_value": 100000.0, "default_spread": 0.00015, "digits": 5
         })
         if df.attrs.get('data_source'):
             strategy.data_source = df.attrs['data_source']
-        pip_size = sym_meta["pip_size"]
-        point_val = sym_meta["point_value"]
-        spread = (custom_spread_pips * pip_size) if custom_spread_pips is not None else sym_meta["default_spread"]
-        slippage = custom_slippage_pips * pip_size
-        fast_mode = (modeling_mode == "open_prices")
-        precise_mode = modeling_mode in ("ohlc_m1", "tick")
-        n_sub = (4 if modeling_mode == "ohlc_m1" else 10) if precise_mode else 0
-
-        def _intra_path(o, h, l, c):
-            anchors = (o, l, h, c) if c >= o else (o, h, l, c)
-            pts = []
-            for leg_a, leg_b in zip(anchors[:-1], anchors[1:]):
-                for s_idx in range(n_sub):
-                    pts.append(leg_a + (leg_b - leg_a) * (s_idx / n_sub))
-            pts.append(anchors[-1])
-            return pts
+        pip_size = float(sym_meta["pip_size"])
+        point_val = float(sym_meta["point_value"])
+        digits = int(sym_meta.get("digits", 5))
+        spread = (float(custom_spread_pips) * pip_size) if custom_spread_pips is not None else float(sym_meta["default_spread"])
+        slippage = float(custom_slippage_pips) * pip_size
 
         exit_mode = getattr(strategy, "exit_mode", "ATR_CLASSIC")
         use_smoothed = (exit_mode == "ATR_SMOOTHED")
-        atr_series = (
-            indicator_engine.atr_smoothed(df, 14, 50).values if use_smoothed
-            else indicator_engine.atr(df, 14).values
+        atr_series = np.ascontiguousarray(
+            (indicator_engine.atr_smoothed(df, 14, 50) if use_smoothed else indicator_engine.atr(df, 14)).to_numpy(dtype=np.float64)
         )
-        opens = df["Open"].values
-        highs = df["High"].values
-        lows = df["Low"].values
-        closes = df["Close"].values
-        times = list(df.index)  # Box timestamps once, rather than on every simulation bar.
+        bars = self._get_bar_arrays(df)
+        opens = bars["opens"]
+        highs = bars["highs"]
+        lows = bars["lows"]
+        closes = bars["closes"]
+        day_ids = bars["day_ids"]
+        week_ids = bars["week_ids"]
+        month_ids = bars["month_ids"]
+        weekdays = bars["weekdays"]
+        hours = bars["hours"]
+        time_strs = bars["time_strs"]
+        days_span = bars["days_span"]
         n = len(df)
 
         # Precompute structural swing levels (rolling min/max of lows/highs)
-        swing_lo = None
-        swing_hi = None
-        if exit_mode == "STRUCTURE_SWING":
+        has_swing = (exit_mode == "STRUCTURE_SWING")
+        if has_swing:
             wb = max(2, int(getattr(strategy, "swing_bars", 15)))
-            swing_lo = pd.Series(lows).rolling(wb, min_periods=1).min().values
-            swing_hi = pd.Series(highs).rolling(wb, min_periods=1).max().values
+            swing_lo = np.ascontiguousarray(pd.Series(lows).rolling(wb, min_periods=1).min().to_numpy(dtype=np.float64))
+            swing_hi = np.ascontiguousarray(pd.Series(highs).rolling(wb, min_periods=1).max().to_numpy(dtype=np.float64))
+        else:
+            swing_lo = np.empty(0, dtype=np.float64)
+            swing_hi = np.empty(0, dtype=np.float64)
 
         buy_signals, sell_signals = self.generate_signal_arrays(df, strategy)
 
@@ -416,611 +473,140 @@ class Backtester:
             buy_signals = buy_signals & h_buy_al
             sell_signals = sell_signals & h_sell_al
 
-        # Simulation state
-        balance = capital
-        peak_equity = capital
-        max_drawdown_usd = 0.0
-        max_drawdown_pct = 0.0
+        buy_arr = np.ascontiguousarray(buy_signals, dtype=np.bool_)
+        sell_arr = np.ascontiguousarray(sell_signals, dtype=np.bool_)
 
-        equity_curve = [{"time": str(times[0]), "equity": round(capital, 2), "balance": round(capital, 2)}]
-        drawdown_curve = [{"time": str(times[0]), "drawdown_pct": 0.0}]
-        trades = []
+        modeling_code = MODELING_MODE_MAP.get(modeling_mode, 0)
+        exit_code = EXIT_MODE_MAP.get(exit_mode, 0)
+        entry_code = ENTRY_TYPE_MAP.get(getattr(strategy, "entry_order_type", "MARKET"), 0)
+        sizing_code = SIZING_MODE_MAP.get(getattr(strategy, "sizing_mode", "FIXED_RISK"), 0)
+        avg_mode_code = AVG_MODE_MAP.get(getattr(strategy, "avg_mode", "dca"), 0)
+        avg_unit_code = AVG_UNIT_MAP.get(getattr(strategy, "avg_spacing_unit", "atr"), 0)
 
-        current_trade = None
-        consecutive_wins = 0
-        consecutive_losses = 0
-        max_consec_wins = 0
-        max_consec_losses = 0
+        (
+            balance,
+            max_drawdown_usd,
+            max_drawdown_pct,
+            max_consec_wins,
+            max_consec_losses,
+            tr_dir,
+            tr_entry_idx,
+            tr_exit_idx,
+            tr_entry_price,
+            tr_exit_price,
+            tr_size,
+            tr_pnl,
+            tr_pips,
+            tr_bars,
+            tr_reason,
+            tr_bal_after,
+            tr_avg_levels,
+            eq_idx,
+            eq_vals,
+            bal_vals,
+            dd_vals,
+        ) = simulate_backtest_numba(
+            opens, highs, lows, closes,
+            atr_series, swing_lo, swing_hi, has_swing,
+            buy_arr, sell_arr,
+            day_ids, week_ids, month_ids, weekdays, hours,
+            capital, pip_size, point_val, spread, slippage,
+            float(commission_per_lot), float(swap_long_per_lot), float(swap_short_per_lot),
+            modeling_code, exit_code, entry_code, sizing_code,
+            float(getattr(strategy, "sl_atr", 1.5)),
+            float(getattr(strategy, "tp_atr", 3.0)),
+            float(getattr(strategy, "sl_pips", 30.0)),
+            float(getattr(strategy, "tp_pips", 60.0)),
+            float(getattr(strategy, "sl_pct", 1.0)),
+            float(getattr(strategy, "tp_pct", 2.0)),
+            float(getattr(strategy, "sl_smooth_mult", 1.5)),
+            float(getattr(strategy, "tp_smooth_mult", 3.0)),
+            float(getattr(strategy, "trail_atr", 1.5)),
+            float(getattr(strategy, "be_atr", 1.0)),
+            int(getattr(strategy, "max_bars", 20)),
+            float(getattr(strategy, "partial_tp1_atr", 1.5)),
+            float(getattr(strategy, "partial_tp2_atr", 3.0)),
+            float(getattr(strategy, "partial_pct", 50.0)),
+            bool(getattr(strategy, "modifier_trailing", False)),
+            bool(getattr(strategy, "modifier_breakeven", False)),
+            float(getattr(strategy, "fixed_rr", 0.0) or 0.0),
+            float(getattr(strategy, "reward_risk_ratio", 0.0) or 0.0),
+            float(getattr(strategy, "fixed_lot", 0.01)),
+            float(getattr(strategy, "fixed_cash_risk", 100.0)),
+            float(getattr(strategy, "risk_per_trade_pct", 1.0)),
+            float(getattr(strategy, "risk_multiplier", 1.0) or 1.0),
+            float(getattr(strategy, "martingale_mult", 1.5)),
+            bool(getattr(strategy, "close_before_weekend", True)),
+            bool(getattr(strategy, "close_before_ny_close", False)),
+            float(getattr(strategy, "max_daily_loss_pct", 0.0) or 0.0),
+            float(getattr(strategy, "max_daily_gain_pct", 0.0) or 0.0),
+            float(getattr(strategy, "max_weekly_loss_pct", 0.0) or 0.0),
+            float(getattr(strategy, "max_weekly_gain_pct", 0.0) or 0.0),
+            float(getattr(strategy, "max_monthly_loss_pct", 0.0) or 0.0),
+            float(getattr(strategy, "max_monthly_gain_pct", 0.0) or 0.0),
+            float(getattr(strategy, "max_account_loss_pct", 0.0) or 0.0),
+            float(getattr(strategy, "max_account_gain_pct", 0.0) or 0.0),
+            int(getattr(strategy, "max_consecutive_wins", 0) or 0),
+            int(getattr(strategy, "max_consecutive_losses", 0) or 0),
+            int(getattr(strategy, "max_daily_trades", 4) or 4),
+            bool(getattr(strategy, "avg_enabled", False)),
+            int(getattr(strategy, "avg_max_levels", 0) or 0),
+            avg_unit_code,
+            float(getattr(strategy, "avg_spacing_value", 1.0) or 1.0),
+            avg_mode_code,
+            float(getattr(strategy, "avg_size_multiplier", 1.0) or 1.0),
+            bool(getattr(strategy, "avg_recompute_stop", False)),
+        )
 
-        # Period trackers
-        current_day = times[0].date()
-        day_start_balance = balance
-        day_loss_locked = False
-        day_gain_locked = False
-        day_trades_count = 0
-
-        # ISO week / month trackers
-        iso_year, iso_week, _ = times[0].isocalendar()
-        week_start_balance = balance
-        week_loss_locked = False
-        week_gain_locked = False
-
-        month_key = (times[0].year, times[0].month)
-        month_start_balance = balance
-        month_loss_locked = False
-        month_gain_locked = False
-
-        account_gain_locked = False
-        consec_loss_locked = False
-        consec_win_locked = False
-
-        max_open = max(1, int(getattr(strategy, "max_open_trades", 1)))
-        # NOTE: engine manages a single dominant position (max_open=1 semantics for parallel safety).
-        # When max_open > 1 the entry gate is more permissive but still one tracked slot per cycle.
-
-        def _manage_bar_exit(chk_hi, chk_lo, ext_hi, ext_lo):
-            nonlocal closed, exit_price, exit_reason, sl, balance, size_lots, partial_closed
-            base_mode = exit_mode in ("ATR_CLASSIC", "PIPS_FIXED", "PCT_EXIT", "ATR_SMOOTHED")
-            trail_mod = exit_mode == "TRAILING_ATR" or (base_mode and getattr(strategy, "modifier_trailing", False))
-            be_mod = exit_mode == "BREAKEVEN" or (base_mode and getattr(strategy, "modifier_breakeven", False))
-            if direction == "BUY":
-                # Update trailing / breakeven / structure BEFORE touch checks so same-bar move applies
-                if trail_mod:
-                    highest_since = max(tr["mfe_price"], ext_hi)
-                    tr["mfe_price"] = highest_since
-                    new_sl = highest_since - (strategy.trail_atr * cur_atr)
-                    if new_sl > sl:
-                        tr["sl_price"] = new_sl
-                        sl = new_sl
-                if be_mod:
-                    if not tr["be_activated"] and (ext_hi - entry_p) >= (strategy.be_atr * cur_atr):
-                        tr["sl_price"] = entry_p + (spread / 2.0)
-                        tr["be_activated"] = True
-                        sl = tr["sl_price"]
-                if exit_mode == "STRUCTURE_SWING" and swing_lo is not None:
-                    new_sl = swing_lo[i]
-                    # Only move SL in favor of the trade
-                    if new_sl > sl and new_sl < entry_p:
-                        tr["sl_price"] = new_sl
-                        sl = new_sl
-                elif exit_mode == "TIME_EXIT" and tr["bars_held"] >= strategy.max_bars:
-                    closed = True
-                    exit_price = closes[i]
-                    exit_reason = "Time Exit"
-
-                if not closed:
-                    if chk_lo <= sl:
-                        closed = True
-                        exit_price = sl - slippage
-                        exit_reason = "Stop Loss"
-                    elif chk_hi >= tp:
-                        # Partial TP handling
-                        if exit_mode == "PARTIAL_TP" and not tr.get("partial_done", False) and tr.get("tp1_hit", False) is not True:
-                            if ext_hi >= tr.get("tp1_price", tp) and ext_hi < tp:
-                                # Hit TP1 first
-                                tr["tp1_hit"] = True
-                                closed = False
-                            elif ext_hi >= tp:
-                                closed = True
-                                exit_price = tp
-                                exit_reason = "Take Profit"
-                        elif exit_mode == "PARTIAL_TP" and tr.get("partial_done", False):
-                            if ext_hi >= tp:
-                                closed = True
-                                exit_price = tp
-                                exit_reason = "Take Profit"
-                        else:
-                            closed = True
-                            exit_price = tp
-                            exit_reason = "Take Profit"
-
-                    # PARTIAL_TP: realize partial when TP1 touched
-                    if exit_mode == "PARTIAL_TP" and not tr.get("partial_done", False):
-                        tp1 = tr.get("tp1_price")
-                        if tp1 is not None and ext_hi >= tp1:
-                            partial_pct = strategy.partial_pct / 100.0
-                            partial_size = round(size_lots * partial_pct, 2)
-                            if partial_size >= 0.01:
-                                add_pnl = (tp1 - entry_p) * point_val * partial_size - commission_per_lot * partial_size
-                                balance += add_pnl
-                                tr["size_lots"] = round(size_lots - partial_size, 2)
-                                size_lots = tr["size_lots"]
-                                tr["partial_done"] = True
-                                partial_closed = True
-                                trades.append({
-                                    "trade_num": int(len(trades) + 1),
-                                    "symbol": str(strategy.symbol),
-                                    "direction": str(direction),
-                                    "entry_time": str(tr["entry_time"]),
-                                    "entry_price": float(round(entry_p, sym_meta["digits"])),
-                                    "exit_time": str(t),
-                                    "exit_price": float(round(tp1, sym_meta["digits"])),
-                                    "size_lots": float(partial_size),
-                                    "pnl_usd": float(round(add_pnl, 2)),
-                                    "pips": float(round((tp1 - entry_p) / pip_size, 1)),
-                                    "bars_held": int(tr["bars_held"]),
-                                    "exit_reason": "Partial TP1",
-                                    "balance_after": float(round(balance, 2))
-                                })
-                                # Move SL to breakeven after partial
-                                tr["sl_price"] = entry_p + (spread / 2.0)
-                                sl = tr["sl_price"]
-
-            else:  # SELL
-                if trail_mod:
-                    lowest_since = min(tr["mfe_price"], ext_lo)
-                    tr["mfe_price"] = lowest_since
-                    new_sl = lowest_since + (strategy.trail_atr * cur_atr)
-                    if new_sl < sl:
-                        tr["sl_price"] = new_sl
-                        sl = new_sl
-                if be_mod:
-                    if not tr["be_activated"] and (entry_p - ext_lo) >= (strategy.be_atr * cur_atr):
-                        tr["sl_price"] = entry_p - (spread / 2.0)
-                        tr["be_activated"] = True
-                        sl = tr["sl_price"]
-                if exit_mode == "STRUCTURE_SWING" and swing_hi is not None:
-                    new_sl = swing_hi[i]
-                    if new_sl < sl and new_sl > entry_p:
-                        tr["sl_price"] = new_sl
-                        sl = new_sl
-                elif exit_mode == "TIME_EXIT" and tr["bars_held"] >= strategy.max_bars:
-                    closed = True
-                    exit_price = closes[i]
-                    exit_reason = "Time Exit"
-
-                if not closed:
-                    if chk_hi >= sl:
-                        closed = True
-                        exit_price = sl + slippage
-                        exit_reason = "Stop Loss"
-                    elif chk_lo <= tp:
-                        if exit_mode == "PARTIAL_TP" and not tr.get("partial_done", False):
-                            tp1 = tr.get("tp1_price")
-                            if tp1 is not None and ext_lo <= tp1 and ext_lo > tp:
-                                tr["tp1_hit"] = True
-                            elif ext_lo <= tp:
-                                closed = True
-                                exit_price = tp
-                                exit_reason = "Take Profit"
-                        else:
-                            closed = True
-                            exit_price = tp
-                            exit_reason = "Take Profit"
-
-                    if exit_mode == "PARTIAL_TP" and not tr.get("partial_done", False):
-                        tp1 = tr.get("tp1_price")
-                        if tp1 is not None and ext_lo <= tp1:
-                            partial_pct = strategy.partial_pct / 100.0
-                            partial_size = round(size_lots * partial_pct, 2)
-                            if partial_size >= 0.01:
-                                add_pnl = (entry_p - tp1) * point_val * partial_size - commission_per_lot * partial_size
-                                balance += add_pnl
-                                tr["size_lots"] = round(size_lots - partial_size, 2)
-                                size_lots = tr["size_lots"]
-                                tr["partial_done"] = True
-                                partial_closed = True
-                                trades.append({
-                                    "trade_num": int(len(trades) + 1),
-                                    "symbol": str(strategy.symbol),
-                                    "direction": str(direction),
-                                    "entry_time": str(tr["entry_time"]),
-                                    "entry_price": float(round(entry_p, sym_meta["digits"])),
-                                    "exit_time": str(t),
-                                    "exit_price": float(round(tp1, sym_meta["digits"])),
-                                    "size_lots": float(partial_size),
-                                    "pnl_usd": float(round(add_pnl, 2)),
-                                    "pips": float(round((entry_p - tp1) / pip_size, 1)),
-                                    "bars_held": int(tr["bars_held"]),
-                                    "exit_reason": "Partial TP1",
-                                    "balance_after": float(round(balance, 2))
-                                })
-                                tr["sl_price"] = entry_p - (spread / 2.0)
-                                sl = tr["sl_price"]
-
-        for i in range(1, n):
-            t = times[i]
-            t_date = t.date()
-
-            # --- period rollovers ---
-            if t_date != current_day:
-                current_day = t_date
-                day_start_balance = balance
-                day_loss_locked = False
-                day_gain_locked = False
-                day_trades_count = 0
-                consec_loss_locked = False
-                consec_win_locked = False
-
-            y, w, _ = t.isocalendar()
-            if (y, w) != (iso_year, iso_week):
-                iso_year, iso_week = y, w
-                week_start_balance = balance
-                week_loss_locked = False
-                week_gain_locked = False
-
-            m_key = (t.year, t.month)
-            if m_key != month_key:
-                month_key = m_key
-                month_start_balance = balance
-                month_loss_locked = False
-                month_gain_locked = False
-
-            cur_atr = max(atr_series[i], pip_size * 5.0)
-
-            # ----------------------------------------------------
-            # 1. Manage existing open trade
-            # ----------------------------------------------------
-            if current_trade is not None:
-                tr = current_trade
-                tr["bars_held"] += 1
-                direction = tr["direction"]
-                entry_p = tr["entry_price"]
-                size_lots = tr["size_lots"]
-
-                # Overnight swap accrual (one calendar day crossed)
-                if tr.get("last_swap_day") != t_date:
-                    if swap_long_per_lot or swap_short_per_lot:
-                        sw = (swap_long_per_lot if direction == "BUY" else swap_short_per_lot) * size_lots
-                        balance += sw
-                    tr["last_swap_day"] = t_date
-
-                # Dynamic exit prices
-                sl = tr["sl_price"]
-                tp = tr["tp_price"]
-
-                closed = False
-                partial_closed = False
-                exit_price = 0.0
-                exit_reason = ""
-
-                # Weekend exit rule
-                if strategy.close_before_weekend and t.weekday() == 4 and t.hour >= 20:
-                    closed = True
-                    exit_price = opens[i] if fast_mode else closes[i]
-                    exit_reason = "Weekend Close"
-
-                # NY close rule: block/exit from 20:00 UTC
-                if not closed and getattr(strategy, "close_before_ny_close", False) and t.hour >= 20:
-                    closed = True
-                    exit_price = opens[i] if fast_mode else closes[i]
-                    exit_reason = "NY Close"
-
-                if not closed:
-                    if precise_mode:
-                        ext_hi = opens[i]
-                        ext_lo = opens[i]
-                        for sub_p in _intra_path(opens[i], highs[i], lows[i], closes[i]):
-                            if sub_p > ext_hi:
-                                ext_hi = sub_p
-                            if sub_p < ext_lo:
-                                ext_lo = sub_p
-                            _manage_bar_exit(sub_p, sub_p, ext_hi, ext_lo)
-                            if closed:
-                                break
-                    else:
-                        # In fast mode only open/close prices matter
-                        _manage_bar_exit(
-                            opens[i] if fast_mode else highs[i],
-                            opens[i] if fast_mode else lows[i],
-                            highs[i],
-                            lows[i],
-                        )
-
-                # Close full position
-                if closed:
-                    # If partially closed already, size_lots reflects remainder
-                    size_lots = tr.get("size_lots", size_lots)
-                    if direction == "BUY":
-                        diff_points = (exit_price - entry_p)
-                    else:
-                        diff_points = (entry_p - exit_price)
-
-                    pnl_raw = diff_points * point_val * size_lots
-                    comm = commission_per_lot * size_lots
-                    net_pnl = pnl_raw - comm
-                    pips = round(diff_points / pip_size, 1)
-
-                    balance += net_pnl
-
-                    if net_pnl > 0:
-                        consecutive_wins += 1
-                        consecutive_losses = 0
-                        max_consec_wins = max(max_consec_wins, consecutive_wins)
-                    else:
-                        consecutive_losses += 1
-                        consecutive_wins = 0
-                        max_consec_losses = max(max_consec_losses, consecutive_losses)
-
-                    trade_rec = {
-                        "trade_num": int(len(trades) + 1),
-                        "symbol": str(strategy.symbol),
-                        "direction": str(direction),
-                        "entry_time": str(tr["entry_time"]),
-                        "entry_price": float(round(entry_p, sym_meta["digits"])),
-                        "exit_time": str(t),
-                        "exit_price": float(round(exit_price, sym_meta["digits"])),
-                        "size_lots": float(round(size_lots, 2)),
-                        "pnl_usd": float(round(net_pnl, 2)),
-                        "pips": float(pips),
-                        "bars_held": int(tr["bars_held"]),
-                        "exit_reason": str(exit_reason),
-                        "balance_after": float(round(balance, 2))
-                    }
-                    if tr.get("avg_levels", 0) > 0:
-                        trade_rec["averaged_levels"] = tr["avg_levels"]
-                    trades.append(trade_rec)
-
-                    current_trade = None
-
-                # ----------------------------------------------------
-                # G: Averaging (DCA/piramidado) — añadir unidades a posición abierta
-                # ----------------------------------------------------
-                if current_trade is not None and getattr(strategy, "avg_enabled", False):
-                    tr_a = current_trade
-                    if tr_a.get("avg_levels", 0) < int(getattr(strategy, "avg_max_levels", 0)):
-                        a_unit = getattr(strategy, "avg_spacing_unit", "atr")
-                        a_val = float(getattr(strategy, "avg_spacing_value", 1.0) or 1.0)
-                        if a_unit == "atr":
-                            spacing = a_val * cur_atr
-                        elif a_unit == "percent":
-                            spacing = abs(tr_a["entry_price"]) * (a_val / 100.0)
-                        else:
-                            spacing = a_val * pip_size
-                        a_mode = getattr(strategy, "avg_mode", "dca")
-                        do_add = False
-                        if tr_a["direction"] == "BUY":
-                            if a_mode in ("dca", "both") and closes[i] <= tr_a["last_avg_price"] - spacing:
-                                do_add = True
-                            if a_mode in ("pyramiding", "both") and closes[i] >= tr_a["last_avg_price"] + spacing:
-                                do_add = True
-                        else:
-                            if a_mode in ("dca", "both") and closes[i] >= tr_a["last_avg_price"] + spacing:
-                                do_add = True
-                            if a_mode in ("pyramiding", "both") and closes[i] <= tr_a["last_avg_price"] - spacing:
-                                do_add = True
-                        if do_add:
-                            mult = float(getattr(strategy, "avg_size_multiplier", 1.0) or 1.0)
-                            add_size = round(tr_a["initial_size_lots"] * mult, 2)
-                            if add_size >= 0.01:
-                                old_size = tr_a["size_lots"]
-                                new_size = round(old_size + add_size, 2)
-                                new_entry = (tr_a["entry_price"] * old_size + closes[i] * add_size) / new_size
-                                tr_a["entry_price"] = new_entry
-                                tr_a["size_lots"] = new_size
-                                tr_a["avg_levels"] += 1
-                                tr_a["last_avg_price"] = closes[i]
-                                if getattr(strategy, "avg_recompute_stop", False):
-                                    d_sl = abs(tr_a["initial_entry_price"] - tr_a["initial_sl_price"])
-                                    if tr_a["direction"] == "BUY":
-                                        tr_a["sl_price"] = new_entry - d_sl
-                                    else:
-                                        tr_a["sl_price"] = new_entry + d_sl
-
-                    # --- risk limit updates after close ---
-                    # Limits <= 0 are treated as disabled (free)
-                    day_loss_pct = ((day_start_balance - balance) / day_start_balance) * 100.0 if day_start_balance > 0 else 0
-                    mdl = getattr(strategy, "max_daily_loss_pct", 0.0)
-                    if mdl > 0 and day_loss_pct >= mdl:
-                        day_loss_locked = True
-                    day_gain_pct = ((balance - day_start_balance) / day_start_balance) * 100.0 if day_start_balance > 0 else 0
-                    mdg = getattr(strategy, "max_daily_gain_pct", 0.0)
-                    if mdg > 0 and day_gain_pct >= mdg:
-                        day_gain_locked = True
-
-                    week_loss_pct = ((week_start_balance - balance) / week_start_balance) * 100.0 if week_start_balance > 0 else 0
-                    mwl = getattr(strategy, "max_weekly_loss_pct", 0.0)
-                    if mwl > 0 and week_loss_pct >= mwl:
-                        week_loss_locked = True
-                    mwg = getattr(strategy, "max_weekly_gain_pct", 0.0)
-                    week_gain_pct = ((balance - week_start_balance) / week_start_balance) * 100.0 if week_start_balance > 0 else 0
-                    if mwg > 0 and week_gain_pct >= mwg:
-                        week_gain_locked = True
-
-                    month_loss_pct = ((month_start_balance - balance) / month_start_balance) * 100.0 if month_start_balance > 0 else 0
-                    mml = getattr(strategy, "max_monthly_loss_pct", 0.0)
-                    if mml > 0 and month_loss_pct >= mml:
-                        month_loss_locked = True
-                    mmg = getattr(strategy, "max_monthly_gain_pct", 0.0)
-                    month_gain_pct = ((balance - month_start_balance) / month_start_balance) * 100.0 if month_start_balance > 0 else 0
-                    if mmg > 0 and month_gain_pct >= mmg:
-                        month_gain_locked = True
-
-                    mag = getattr(strategy, "max_account_gain_pct", 0.0)
-                    if mag > 0 and ((balance - capital) / capital) * 100.0 >= mag:
-                        account_gain_locked = True
-
-                    mcw = getattr(strategy, "max_consecutive_wins", 0)
-                    if mcw > 0 and consecutive_wins >= mcw:
-                        consec_win_locked = True
-                    mcl = getattr(strategy, "max_consecutive_losses", 0)
-                    if mcl > 0 and consecutive_losses >= mcl:
-                        consec_loss_locked = True
-
-            # ----------------------------------------------------
-            # 2. Check for new trade entry if flat
-            # ----------------------------------------------------
-            entry_blocked = (
-                day_loss_locked or day_gain_locked or
-                week_loss_locked or week_gain_locked or
-                month_loss_locked or month_gain_locked or
-                account_gain_locked or consec_loss_locked or consec_win_locked or
-                day_trades_count >= strategy.max_daily_trades
-            )
-
-            if current_trade is None and not entry_blocked:
-                total_loss_pct = ((capital - balance) / capital) * 100.0
-                max_acct_loss = getattr(strategy, "max_account_loss_pct", 0.0)
-                if max_acct_loss <= 0 or total_loss_pct < max_acct_loss:
-                    sig_buy = buy_signals[i - 1]
-                    sig_sell = sell_signals[i - 1]
-
-                    if sig_buy or sig_sell:
-                        trade_dir = "BUY" if sig_buy else "SELL"
-                        base_open = opens[i]
-
-                        # --- distance by exit mode ---
-                        if exit_mode == "PIPS_FIXED":
-                            sl_dist = strategy.sl_pips * pip_size
-                            tp_dist = strategy.tp_pips * pip_size
-                        elif exit_mode == "PCT_EXIT":
-                            sl_dist = base_open * (strategy.sl_pct / 100.0)
-                            tp_dist = base_open * (strategy.tp_pct / 100.0)
-                        elif exit_mode == "ATR_SMOOTHED":
-                            sl_dist = strategy.sl_smooth_mult * cur_atr
-                            tp_dist = strategy.tp_smooth_mult * cur_atr
-                        else:
-                            sl_dist = strategy.sl_atr * cur_atr
-                            tp_dist = strategy.tp_atr * cur_atr
-
-                        # Fixed R:R override
-                        frr = getattr(strategy, "fixed_rr", 0.0)
-                        if frr and frr > 0:
-                            tp_dist = sl_dist * frr
-
-                        # Minimum reward:risk filter
-                        rr_min = getattr(strategy, "reward_risk_ratio", 0.0)
-                        if rr_min and rr_min > 0:
-                            if (tp_dist / max(sl_dist, 1e-12)) < rr_min:
-                                # Skip this signal: insufficient R:R
-                                tp_dist = sl_dist * rr_min  # force compliant TP instead of dropping
-                                if (tp_dist / max(sl_dist, 1e-12)) < rr_min * 0.999:
-                                    pass
-
-                        entry_type = getattr(strategy, "entry_order_type", "MARKET")
-                        filled = False
-                        entry_price = base_open
-
-                        if fast_mode:
-                            # open_prices: fill at open only
-                            entry_price = base_open + (spread / 2.0 if trade_dir == "BUY" else -spread / 2.0)
-                            filled = True
-                        elif entry_type == "LIMIT":
-                            offset = 0.2 * cur_atr
-                            if trade_dir == "BUY":
-                                limit_p = base_open - offset
-                                if lows[i] <= limit_p:
-                                    entry_price = limit_p + (spread / 2.0)
-                                    filled = True
-                            else:
-                                limit_p = base_open + offset
-                                if highs[i] >= limit_p:
-                                    entry_price = limit_p - (spread / 2.0)
-                                    filled = True
-                        elif entry_type == "STOP":
-                            offset = 0.2 * cur_atr
-                            if trade_dir == "BUY":
-                                stop_p = base_open + offset
-                                if highs[i] >= stop_p:
-                                    entry_price = stop_p + (spread / 2.0) + slippage
-                                    filled = True
-                            else:
-                                stop_p = base_open - offset
-                                if lows[i] <= stop_p:
-                                    entry_price = stop_p - (spread / 2.0) - slippage
-                                    filled = True
-                        else:
-                            entry_price = base_open + (spread / 2.0 if trade_dir == "BUY" else -spread / 2.0)
-                            filled = True
-
-                        if filled and entry_price > 0:
-                            if trade_dir == "BUY":
-                                sl_p = entry_price - sl_dist
-                                tp_p = entry_price + tp_dist
-                            else:
-                                sl_p = entry_price + sl_dist
-                                tp_p = entry_price - tp_dist
-
-                            # Sizing with risk multiplier
-                            risk_mult = getattr(strategy, "risk_multiplier", 1.0) or 1.0
-                            if strategy.sizing_mode == "FIXED_LOT":
-                                lot_size = strategy.fixed_lot
-                            elif strategy.sizing_mode == "FIXED_CASH":
-                                cash_risk = getattr(strategy, "fixed_cash_risk", 100.0) * risk_mult
-                                price_risk = max(sl_dist, pip_size * 5)
-                                lot_size = cash_risk / (price_risk * point_val)
-                                lot_size = max(0.01, min(round(lot_size, 2), 50.0))
-                            else:
-                                risk_usd = balance * (strategy.risk_per_trade_pct / 100.0) * risk_mult
-                                if strategy.sizing_mode == "MARTINGALE" and consecutive_losses > 0:
-                                    risk_usd *= (strategy.martingale_mult ** min(consecutive_losses, 3))
-                                elif strategy.sizing_mode == "ANTI_MARTINGALE" and consecutive_wins > 0:
-                                    risk_usd *= (1.2 ** min(consecutive_wins, 3))
-                                price_risk = max(sl_dist, pip_size * 5)
-                                lot_size = risk_usd / (price_risk * point_val)
-                                lot_size = max(0.01, min(round(lot_size, 2), 50.0))
-
-                            # PARTIAL_TP: precompute TP1
-                            tp1_price = None
-                            if exit_mode == "PARTIAL_TP":
-                                if trade_dir == "BUY":
-                                    tp1_price = entry_price + (strategy.partial_tp1_atr * cur_atr)
-                                    # ensure tp2 (=tp_p) > tp1
-                                    if tp_p <= tp1_price:
-                                        tp_p = tp1_price + (strategy.partial_tp2_atr - strategy.partial_tp1_atr) * cur_atr
-                                else:
-                                    tp1_price = entry_price - (strategy.partial_tp1_atr * cur_atr)
-                                    if tp_p >= tp1_price:
-                                        tp_p = tp1_price - (strategy.partial_tp2_atr - strategy.partial_tp1_atr) * cur_atr
-
-                            current_trade = {
-                                "direction": trade_dir,
-                                "entry_time": t,
-                                "entry_price": entry_price,
-                                "sl_price": sl_p,
-                                "tp_price": tp_p,
-                                "tp1_price": tp1_price,
-                                "partial_done": False,
-                                "tp1_hit": False,
-                                "size_lots": lot_size,
-                                "initial_size_lots": lot_size,
-                                "initial_entry_price": entry_price,
-                                "initial_sl_price": sl_p,
-                                "avg_levels": 0,
-                                "last_avg_price": entry_price,
-                                "bars_held": 0,
-                                "mfe_price": entry_price,
-                                "be_activated": False,
-                                "last_swap_day": t_date
-                            }
-                            day_trades_count += 1
-
-            # ----------------------------------------------------
-            # 3. Track Drawdown and Equity
-            # ----------------------------------------------------
-            unrealized_pnl = 0.0
-            if current_trade is not None:
-                cur_close = closes[i]
-                if current_trade["direction"] == "BUY":
-                    unrealized_pnl = (cur_close - current_trade["entry_price"]) * point_val * current_trade["size_lots"]
-                else:
-                    unrealized_pnl = (current_trade["entry_price"] - cur_close) * point_val * current_trade["size_lots"]
-
-            current_equity = balance + unrealized_pnl
-            peak_equity = max(peak_equity, current_equity)
-            dd_usd = peak_equity - current_equity
-            dd_pct = (dd_usd / peak_equity) * 100.0 if peak_equity > 0 else 0.0
-
-            max_drawdown_usd = max(max_drawdown_usd, dd_usd)
-            max_drawdown_pct = max(max_drawdown_pct, dd_pct)
-
-            if i % max(1, int(n / 250)) == 0 or i == n - 1:
-                equity_curve.append({
-                    "time": str(t),
-                    "equity": round(current_equity, 2),
-                    "balance": round(balance, 2)
-                })
-                drawdown_curve.append({
-                    "time": str(t),
-                    "drawdown_pct": round(-dd_pct, 2)
-                })
+        # Reconstruct output lists (skipped in lightweight mode for max speed)
+        total_trades = len(tr_pnl)
+        if lightweight:
+            equity_curve: List[Dict[str, Any]] = []
+            drawdown_curve: List[Dict[str, Any]] = []
+            trades: List[Dict[str, Any]] = []
+        else:
+            equity_curve = [
+                {
+                    "time": time_strs[int(eq_idx[k])],
+                    "equity": round(float(eq_vals[k]), 2),
+                    "balance": round(float(bal_vals[k]), 2),
+                }
+                for k in range(len(eq_idx))
+            ]
+            drawdown_curve = [
+                {
+                    "time": time_strs[int(eq_idx[k])],
+                    "drawdown_pct": round(float(dd_vals[k]), 2),
+                }
+                for k in range(len(eq_idx))
+            ]
+            sym_str = str(strategy.symbol)
+            trades = []
+            for k in range(total_trades):
+                rec = {
+                    "trade_num": k + 1,
+                    "symbol": sym_str,
+                    "direction": "BUY" if tr_dir[k] == 1 else "SELL",
+                    "entry_time": time_strs[int(tr_entry_idx[k])],
+                    "entry_price": float(round(float(tr_entry_price[k]), digits)),
+                    "exit_time": time_strs[int(tr_exit_idx[k])],
+                    "exit_price": float(round(float(tr_exit_price[k]), digits)),
+                    "size_lots": float(tr_size[k]),
+                    "pnl_usd": float(tr_pnl[k]),
+                    "pips": float(tr_pips[k]),
+                    "bars_held": int(tr_bars[k]),
+                    "exit_reason": REASON_LABELS.get(int(tr_reason[k]), "Exit"),
+                    "balance_after": float(tr_bal_after[k]),
+                }
+                if tr_avg_levels[k] > 0:
+                    rec["averaged_levels"] = int(tr_avg_levels[k])
+                trades.append(rec)
 
         # --------------------------------------------------------
-        # 4. Compute Comprehensive Performance Metrics
+        # 4. Compute Comprehensive Performance Metrics (vectorized)
         # --------------------------------------------------------
-        total_trades = len(trades)
         if total_trades > 0:
-            pnls = np.array([tr["pnl_usd"] for tr in trades])
+            pnls = tr_pnl
             wins = pnls[pnls > 0]
             losses = pnls[pnls < 0]
 
@@ -1030,18 +616,32 @@ class Backtester:
             profit_factor = gross_profit / gross_loss
             expectancy = float(np.mean(pnls))
 
-            days_span = max((times[-1] - times[0]).days, 1)
             years = days_span / 365.25
             total_return_usd = balance - capital
             total_return_pct = (total_return_usd / capital) * 100.0
             cagr = ((balance / capital) ** (1.0 / max(years, 0.1)) - 1.0) * 100.0 if balance > 0 else -100.0
 
-            daily_returns = pd.Series([e["equity"] for e in equity_curve]).pct_change().dropna()
-            if len(daily_returns) > 5 and daily_returns.std() > 0:
-                sharpe = float((daily_returns.mean() / daily_returns.std()) * np.sqrt(252 * (n / max(years * 252, 1) if n > 0 else 252)))
-                neg_returns = daily_returns[daily_returns < 0]
-                downside_std = neg_returns.std() if len(neg_returns) > 2 else daily_returns.std()
-                sortino = float((daily_returns.mean() / max(downside_std, 1e-6)) * np.sqrt(252))
+            if len(eq_vals) > 6:
+                eq_prev = eq_vals[:-1]
+                valid_mask = eq_prev != 0.0
+                if np.any(valid_mask):
+                    daily_returns = (eq_vals[1:][valid_mask] - eq_prev[valid_mask]) / eq_prev[valid_mask]
+                else:
+                    daily_returns = np.empty(0, dtype=np.float64)
+            else:
+                daily_returns = np.empty(0, dtype=np.float64)
+
+            if len(daily_returns) > 5:
+                ret_std = float(np.std(daily_returns, ddof=1))
+                if ret_std > 0:
+                    ret_mean = float(np.mean(daily_returns))
+                    sharpe = float((ret_mean / ret_std) * np.sqrt(252 * (n / max(years * 252, 1) if n > 0 else 252)))
+                    neg_returns = daily_returns[daily_returns < 0]
+                    downside_std = float(np.std(neg_returns, ddof=1)) if len(neg_returns) > 2 else ret_std
+                    sortino = float((ret_mean / max(downside_std, 1e-6)) * np.sqrt(252))
+                else:
+                    sharpe = 0.0
+                    sortino = 0.0
             else:
                 sharpe = 0.0
                 sortino = 0.0
@@ -1072,16 +672,15 @@ class Backtester:
             recovery_factor = 0.0
             tn_score = 0.0
 
-        # Daily loss metric for prop-firm filters
+        # Daily loss metric for prop-firm filters (vectorized over exit day_ids)
         max_daily_loss_seen = 0.0
-        # Recompute approximate daily loss from trades grouped by exit date
-        if trades:
-            by_day: Dict[Any, float] = {}
-            for tr in trades:
-                d = str(tr["exit_time"])[:10]
-                by_day[d] = by_day.get(d, 0.0) + tr["pnl_usd"]
-            worst_day = min(by_day.values()) if by_day else 0.0
-            max_daily_loss_seen = abs(min(0.0, worst_day)) / capital * 100.0 if capital > 0 else 0.0
+        if total_trades > 0 and capital > 0:
+            exit_days = day_ids[tr_exit_idx]
+            uniq_days, inv = np.unique(exit_days, return_inverse=True)
+            day_totals = np.zeros(len(uniq_days), dtype=np.float64)
+            np.add.at(day_totals, inv, tr_pnl)
+            worst_day = float(np.min(day_totals))
+            max_daily_loss_seen = abs(min(0.0, worst_day)) / capital * 100.0
 
         metrics = {
             "initial_capital": float(capital),

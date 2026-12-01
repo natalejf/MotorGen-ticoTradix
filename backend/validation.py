@@ -243,7 +243,7 @@ class ValidationSuite:
         import random as _random
 
         best = _copy.deepcopy(strategy)
-        best_res = backtester.run_backtest(best, train_df, initial_deposit=10000.0)
+        best_res = backtester.run_backtest(best, train_df, initial_deposit=10000.0, lightweight=True)
         best_fit = best_res.metrics.get("calmar_ratio", 0.0) + 0.5 * best_res.metrics.get("sharpe_ratio", 0.0)
 
         population = []
@@ -259,7 +259,7 @@ class ValidationSuite:
         for _ in range(generations):
             scored = []
             for ind in population:
-                res = backtester.run_backtest(ind, train_df, initial_deposit=10000.0)
+                res = backtester.run_backtest(ind, train_df, initial_deposit=10000.0, lightweight=True)
                 if res.metrics["total_trades"] < 3:
                     fit = -999
                 else:
@@ -381,7 +381,7 @@ class ValidationSuite:
             if regime not in regime_names:
                 regime = regime_names[u % len(regime_names)]
 
-            res = backtester.run_backtest(strategy, synth_df, initial_deposit=10000.0)
+            res = backtester.run_backtest(strategy, synth_df, initial_deposit=10000.0, lightweight=True)
             pnl = res.metrics["total_return_pct"]
             results_pnl.append(pnl)
             results_drawdown.append(res.metrics["max_drawdown_pct"])
@@ -552,24 +552,55 @@ class ValidationSuite:
         }
 
     # =========================================================================
-    # 5. MONTE CARLO STRESS TEST (TRADINGNOTE CANON)
+    # 5. MONTE CARLO STRESS TEST (VECTORIZED + EXECUTION COST STRESS)
     # =========================================================================
     def run_monte_carlo(
         self,
         trades: List[Dict[str, Any]],
         initial_deposit: float = 10000.0,
         n_simulations: int = 1000,
-        skip_rate: float = 0.05
+        skip_rate: float = 0.05,
+        strategy: Optional[Strategy] = None,
+        df: Optional[pd.DataFrame] = None,
+        cost_stress_mult: float = 1.5,
     ) -> Dict[str, Any]:
         """
-        Monte Carlo Simulation (TradingNote canon):
-        - Shuffles trades sequence (tests sequence/streak vulnerability).
-        - Skips skip_rate of trades (simulates missed signals/slippage).
+        Vectorized Monte Carlo Simulation + optional Execution Cost Stress (1.5x spread/slippage):
+        - Shuffles/bootstraps trade sequence across n_simulations in 2D NumPy.
+        - Skips skip_rate of trades (simulates missed signals/fills).
         - Returns P95 Drawdown, % Profitable Runs, Ruin Probability (DD > 20%),
-          and Return Percentiles (P5, P50, P95).
+          Return Percentiles (P5, P50, P95), and Cost Stress metrics when strategy+df provided.
         """
+        cost_stress = None
+        if strategy is not None and df is not None and len(df) >= 20:
+            try:
+                from backend.data_manager import ALL_SYMBOLS
+                sym_meta = df.attrs.get("symbol_metadata") or ALL_SYMBOLS.get(strategy.symbol, {
+                    "pip_size": 0.0001, "default_spread": 0.00015
+                })
+                base_spread_pips = float(sym_meta["default_spread"]) / max(float(sym_meta["pip_size"]), 1e-9)
+                stress_res = backtester.run_backtest(
+                    strategy,
+                    df,
+                    initial_deposit=initial_deposit,
+                    custom_spread_pips=base_spread_pips * cost_stress_mult,
+                    custom_slippage_pips=0.5 * cost_stress_mult,
+                    commission_per_lot=5.0 * cost_stress_mult,
+                    lightweight=True,
+                )
+                sm = stress_res.metrics
+                cost_stress = {
+                    "multiplier": round(float(cost_stress_mult), 2),
+                    "return_pct": sm["total_return_pct"],
+                    "sharpe_ratio": sm["sharpe_ratio"],
+                    "max_drawdown_pct": sm["max_drawdown_pct"],
+                    "passed": bool(sm["total_return_pct"] > 0 and sm["sharpe_ratio"] >= 0.3),
+                }
+            except Exception:
+                cost_stress = None
+
         if not trades or len(trades) < 4:
-            return {
+            out = {
                 "passed": False,
                 "n_simulations": n_simulations,
                 "profitable_pct": 50.0,
@@ -578,28 +609,33 @@ class ValidationSuite:
                 "ruin_probability_pct": 0.0,
                 "return_p5_usd": 0.0,
                 "return_median_usd": 0.0,
-                "return_p95_usd": 0.0
+                "return_p95_usd": 0.0,
             }
+            if cost_stress is not None:
+                out["cost_stress"] = cost_stress
+            return out
 
-        pnls = np.array([float(t.get("pnl_usd", 0.0)) for t in trades], dtype=float)
+        pnls = np.array([float(t.get("pnl_usd", 0.0)) for t in trades], dtype=np.float64)
         n_trades = max(3, int(len(pnls) * (1.0 - skip_rate)))
+        n_sims = max(10, int(n_simulations))
 
-        sim_max_dds = []
-        sim_final_pnls = []
+        rng = np.random.default_rng()
+        idx = rng.integers(0, len(pnls), size=(n_sims, n_trades))
+        sampled = pnls[idx]
+        curves = np.empty((n_sims, n_trades + 1), dtype=np.float64)
+        curves[:, 0] = initial_deposit
+        np.cumsum(sampled, axis=1, out=curves[:, 1:])
+        curves[:, 1:] += initial_deposit
 
-        for _ in range(n_simulations):
-            idx = np.random.choice(len(pnls), size=n_trades, replace=True)
-            sampled = pnls[idx]
-            curve = np.insert(np.cumsum(sampled), 0, 0.0) + initial_deposit
-            peak = np.maximum.accumulate(curve)
-            dd_pct = ((peak - curve) / np.maximum(peak, 1.0)) * 100.0
-            sim_max_dds.append(float(np.max(dd_pct)))
-            sim_final_pnls.append(float(curve[-1] - initial_deposit))
+        peaks = np.maximum.accumulate(curves, axis=1)
+        dd_pcts = ((peaks - curves) / np.maximum(peaks, 1.0)) * 100.0
+        sim_max_dds = np.max(dd_pcts, axis=1)
+        sim_final_pnls = curves[:, -1] - initial_deposit
 
         p95_dd = round(float(np.percentile(sim_max_dds, 95)), 2)
         p50_dd = round(float(np.percentile(sim_max_dds, 50)), 2)
-        profitable_pct = round(float(np.mean(np.array(sim_final_pnls) > 0) * 100.0), 1)
-        ruin_prob = round(float(np.mean(np.array(sim_max_dds) > 20.0) * 100.0), 1)
+        profitable_pct = round(float(np.mean(sim_final_pnls > 0.0) * 100.0), 1)
+        ruin_prob = round(float(np.mean(sim_max_dds > 20.0) * 100.0), 1)
 
         p5_ret = round(float(np.percentile(sim_final_pnls, 5)), 2)
         p50_ret = round(float(np.percentile(sim_final_pnls, 50)), 2)
@@ -608,20 +644,235 @@ class ValidationSuite:
         # Passed if at least 80% profitable and P95 DD under 15% and ruin prob <= 3%
         passed = (profitable_pct >= 80.0) and (p95_dd <= 15.0) and (ruin_prob <= 3.0)
 
-        return {
+        out = {
             "passed": passed,
-            "n_simulations": n_simulations,
+            "n_simulations": n_sims,
             "profitable_pct": profitable_pct,
             "drawdown_p95_pct": p95_dd,
             "drawdown_median_pct": p50_dd,
             "ruin_probability_pct": ruin_prob,
             "return_p5_usd": p5_ret,
             "return_median_usd": p50_ret,
-            "return_p95_usd": p95_ret
+            "return_p95_usd": p95_ret,
+        }
+        if cost_stress is not None:
+            out["cost_stress"] = cost_stress
+        return out
+
+    # =========================================================================
+    # 5B. PARAMETER PLATEAU / NEIGHBORHOOD SENSITIVITY TEST (ANTI-OVERFITTING)
+    # =========================================================================
+    def run_parameter_plateau(
+        self,
+        strategy: Strategy,
+        df: pd.DataFrame,
+        initial_deposit: float = 10000.0,
+        perturbations: Tuple[float, ...] = (-0.20, -0.10, 0.10, 0.20),
+        max_neighbors: int = 24,
+    ) -> Dict[str, Any]:
+        """
+        Tests whether a strategy sits on a robust parameter plateau rather than a razor-sharp spike.
+        Perturbs numeric indicator & exit parameters by +/-10% and +/-20% and evaluates neighbors.
+        """
+        import copy as _copy
+
+        if df is None or len(df) < 30:
+            return {
+                "passed": False,
+                "plateau_score": 0.0,
+                "verdict": "FRAGIL",
+                "verdict_badge": "❌ Datos insuficientes",
+                "total_neighbors": 0,
+                "profitable_neighbors": 0,
+                "profitable_pct": 0.0,
+                "base_return_pct": 0.0,
+                "base_sharpe": 0.0,
+                "median_neighbor_return_pct": 0.0,
+                "median_neighbor_sharpe": 0.0,
+                "degradation_pct": 100.0,
+                "neighbors": [],
+            }
+
+        base_res = backtester.run_backtest(strategy, df, initial_deposit=initial_deposit, lightweight=True)
+        base_ret = float(base_res.metrics.get("total_return_pct", 0.0))
+        base_sh = float(base_res.metrics.get("sharpe_ratio", 0.0))
+
+        # Collect perturbable parameter specs: (label, setter_fn, base_val, is_int, min_val)
+        specs = []
+        int_param_names = {"period", "k_period", "d_period", "fast", "slow", "signal", "tenkan_p", "kijun_p", "span_b_p"}
+
+        for side_name, conds in (("BUY", strategy.buy_conditions), ("SELL", strategy.sell_conditions)):
+            for c_idx, cond in enumerate(conds):
+                for p_name, p_val in (cond.params or {}).items():
+                    if isinstance(p_val, (int, float)) and not isinstance(p_val, bool) and p_val != 0:
+                        is_int = isinstance(p_val, int) or p_name in int_param_names
+                        min_v = 2 if is_int else 0.01
+
+                        def _make_cond_setter(s_name, idx, key):
+                            def _set(st, val):
+                                target_list = st.buy_conditions if s_name == "BUY" else st.sell_conditions
+                                target_list[idx].params[key] = val
+                            return _set
+
+                        specs.append((
+                            f"{side_name}:{cond.indicator}.{p_name}",
+                            _make_cond_setter(side_name, c_idx, p_name),
+                            float(p_val),
+                            is_int,
+                            min_v,
+                        ))
+                if cond.target_type == "value" and isinstance(cond.target_value, (int, float)) and cond.target_value != 0:
+                    def _make_tv_setter(s_name, idx):
+                        def _set(st, val):
+                            target_list = st.buy_conditions if s_name == "BUY" else st.sell_conditions
+                            target_list[idx].target_value = val
+                        return _set
+
+                    specs.append((
+                        f"{side_name}:{cond.indicator}.threshold",
+                        _make_tv_setter(side_name, c_idx),
+                        float(cond.target_value),
+                        False,
+                        -1e9,
+                    ))
+
+        exit_mode = getattr(strategy, "exit_mode", "ATR_CLASSIC")
+        exit_attr_map = {
+            "PIPS_FIXED": [("sl_pips", False, 5.0), ("tp_pips", False, 5.0)],
+            "PCT_EXIT": [("sl_pct", False, 0.1), ("tp_pct", False, 0.1)],
+            "ATR_SMOOTHED": [("sl_smooth_mult", False, 0.3), ("tp_smooth_mult", False, 0.5)],
+            "TRAILING_ATR": [("sl_atr", False, 0.3), ("trail_atr", False, 0.3)],
+            "BREAKEVEN": [("sl_atr", False, 0.3), ("be_atr", False, 0.3)],
+            "TIME_EXIT": [("sl_atr", False, 0.3), ("max_bars", True, 2)],
+            "STRUCTURE_SWING": [("swing_bars", True, 3), ("tp_atr", False, 0.5)],
+            "PARTIAL_TP": [("sl_atr", False, 0.3), ("partial_tp1_atr", False, 0.4)],
+        }
+        for attr, is_int, min_v in exit_attr_map.get(exit_mode, [("sl_atr", False, 0.3), ("tp_atr", False, 0.5)]):
+            val = getattr(strategy, attr, None)
+            if isinstance(val, (int, float)) and val > 0:
+                def _make_attr_setter(a):
+                    def _set(st, v):
+                        setattr(st, a, v)
+                    return _set
+                specs.append((f"EXIT.{attr}", _make_attr_setter(attr), float(val), is_int, min_v))
+
+        # Build neighbor perturbations round-robin across parameters up to max_neighbors
+        tasks = []
+        for delta in perturbations:
+            for label, setter, base_val, is_int, min_v in specs:
+                if len(tasks) >= max_neighbors:
+                    break
+                raw_new = base_val * (1.0 + delta)
+                if is_int:
+                    new_val = int(round(raw_new))
+                    if new_val == int(round(base_val)):
+                        new_val = int(round(base_val)) + (1 if delta > 0 else -1)
+                    new_val = max(int(min_v), new_val)
+                    if new_val == int(round(base_val)):
+                        continue
+                else:
+                    new_val = round(raw_new, 4)
+                    if new_val < min_v:
+                        new_val = min_v
+                    if abs(new_val - base_val) < 1e-9:
+                        continue
+                tasks.append((label, delta, setter, new_val))
+            if len(tasks) >= max_neighbors:
+                break
+
+        neighbors_out = []
+        n_rets = []
+        n_sharpes = []
+        for label, delta, setter, new_val in tasks:
+            mutant = _copy.deepcopy(strategy)
+            setter(mutant, new_val)
+            res = backtester.run_backtest(mutant, df, initial_deposit=initial_deposit, lightweight=True)
+            m = res.metrics
+            r_pct = float(m.get("total_return_pct", 0.0))
+            sh = float(m.get("sharpe_ratio", 0.0))
+            dd = float(m.get("max_drawdown_pct", 0.0))
+            n_rets.append(r_pct)
+            n_sharpes.append(sh)
+            neighbors_out.append({
+                "param": label,
+                "delta_pct": int(round(delta * 100)),
+                "value": new_val,
+                "return_pct": round(r_pct, 2),
+                "sharpe": round(sh, 2),
+                "max_dd_pct": round(dd, 2),
+                "profitable": bool(r_pct > 0.0),
+            })
+
+        total_n = len(neighbors_out)
+        if total_n == 0:
+            return {
+                "passed": False,
+                "plateau_score": 0.0,
+                "verdict": "FRAGIL",
+                "verdict_badge": "❌ Sin parámetros perturbables",
+                "total_neighbors": 0,
+                "profitable_neighbors": 0,
+                "profitable_pct": 0.0,
+                "base_return_pct": round(base_ret, 2),
+                "base_sharpe": round(base_sh, 2),
+                "median_neighbor_return_pct": 0.0,
+                "median_neighbor_sharpe": 0.0,
+                "degradation_pct": 100.0,
+                "neighbors": [],
+            }
+
+        ret_arr = np.array(n_rets, dtype=np.float64)
+        sh_arr = np.array(n_sharpes, dtype=np.float64)
+        profitable_n = int(np.sum(ret_arr > 0.0))
+        profitable_pct = round((profitable_n / total_n) * 100.0, 1)
+        med_ret = round(float(np.median(ret_arr)), 2)
+        med_sh = round(float(np.median(sh_arr)), 2)
+
+        if base_ret > 0.0:
+            degradation_pct = round(max(0.0, min(100.0, ((base_ret - med_ret) / abs(base_ret)) * 100.0)), 1)
+        else:
+            degradation_pct = 100.0 if med_ret <= 0.0 else 0.0
+
+        plateau_score = round(
+            max(
+                0.0,
+                min(
+                    100.0,
+                    0.60 * profitable_pct
+                    + 0.25 * max(0.0, 100.0 - degradation_pct)
+                    + 0.15 * min(max(med_sh / 1.5, 0.0), 1.0) * 100.0,
+                ),
+            ),
+            1,
+        )
+
+        if plateau_score >= 70.0 and profitable_pct >= 70.0:
+            verdict, verdict_badge = "ROBUSTO", "✅ Meseta sólida"
+        elif plateau_score >= 50.0:
+            verdict, verdict_badge = "MODERADO", "⚠️ Meseta moderada"
+        else:
+            verdict, verdict_badge = "FRAGIL", "❌ Pico frágil"
+
+        passed = (profitable_pct >= 70.0) and (plateau_score >= 60.0)
+
+        return {
+            "passed": passed,
+            "plateau_score": plateau_score,
+            "verdict": verdict,
+            "verdict_badge": verdict_badge,
+            "total_neighbors": total_n,
+            "profitable_neighbors": profitable_n,
+            "profitable_pct": profitable_pct,
+            "base_return_pct": round(base_ret, 2),
+            "base_sharpe": round(base_sh, 2),
+            "median_neighbor_return_pct": med_ret,
+            "median_neighbor_sharpe": med_sh,
+            "degradation_pct": degradation_pct,
+            "neighbors": neighbors_out,
         }
 
     # =========================================================================
-    # 6. FULL RETEST SUITE (RUTA TRADINGNOTE)
+    # 6. FULL RETEST SUITE (RUTA TRADINGNOTE — 4 CAPAS)
     # =========================================================================
     def run_full_retest(
         self,
@@ -631,8 +882,9 @@ class ValidationSuite:
         """
         Runs the canonical 4-layer TradingNote robustness retest:
         1. Walk-Forward OOS (temporal validation)
-        2. Monte Carlo (1000 trade-shuffling iterations)
+        2. Monte Carlo (1000 vectorized trade-shuffling iterations + 1.5x cost stress)
         3. Multiverso (alternative synthetic markets)
+        4. Meseta de Parámetros (parameter neighborhood sensitivity +/-10%/20%)
         Calculates holistic Robustness Score (0-100) and Portfolio Approval.
         """
         st_dict = strategy_data.get("strategy", strategy_data)
@@ -642,11 +894,11 @@ class ValidationSuite:
             from backend.data_manager import data_manager
             df = data_manager.load_data(strat.symbol, strat.timeframe, source=strat.data_source)
 
-        # 1. Backtest if trades_sample not already provided
-        trades = strategy_data.get("trades_sample", [])
-        if not trades:
+        # 1. Full backtest trades (avoid truncated 15-trade sample from candidate card)
+        trades = strategy_data.get("trades", [])
+        if not trades or len(trades) <= 15:
             res = backtester.run_backtest(strat, df, initial_deposit=10000.0)
-            trades = res.trades  # already list[dict]
+            trades = res.trades
 
         # 2. Walk-Forward OOS (configurable via strategy_data)
         wf_mode = strategy_data.get("wf_mode", "validation")
@@ -659,8 +911,15 @@ class ValidationSuite:
             reopt_depth=wf_depth
         )
 
-        # 3. Monte Carlo
-        mc_res = self.run_monte_carlo(trades, initial_deposit=10000.0, n_simulations=1000)
+        # 3. Monte Carlo + Execution Cost Stress (1.5x spread/slippage/commission)
+        mc_res = self.run_monte_carlo(
+            trades,
+            initial_deposit=10000.0,
+            n_simulations=1000,
+            strategy=strat,
+            df=df,
+            cost_stress_mult=1.5,
+        )
 
         # 4. Multiverse with score/regimes
         mv_res = self.run_multiverse(
@@ -670,20 +929,26 @@ class ValidationSuite:
             n_regimes=int(strategy_data.get("mv_regimes", 3))
         )
 
-        # 5. Composite Robustness Score (0 to 100) — WF + MC + MV (score-based)
+        # 5. Parameter Plateau (neighborhood sensitivity +/-10%/20%)
+        plateau_res = self.run_parameter_plateau(strat, df, initial_deposit=10000.0)
+
+        # 6. Composite Robustness Score (0 to 100) — WF (30) + MC (25) + MV (25) + Plateau (20)
         wfe = wf_res.get("overall_wfe", 0.0)
-        wf_score = min(35.0, (wfe / 0.7) * 35.0)
+        wf_score = min(30.0, (wfe / 0.7) * 30.0)
 
         mc_prof = mc_res.get("profitable_pct", 50.0)
         p95_dd = mc_res.get("drawdown_p95_pct", 10.0)
-        mc_score = max(0.0, min(35.0, (mc_prof / 100.0) * 35.0 - (p95_dd * 0.4)))
+        mc_score = max(0.0, min(25.0, (mc_prof / 100.0) * 25.0 - (p95_dd * 0.3)))
 
         mv_score_val = mv_res.get("score", None)
         if mv_score_val is None:
             mv_score_val = mv_res.get("profitable_pct", 50.0)
-        mv_score = min(30.0, (mv_score_val / 100.0) * 30.0)
+        mv_score = min(25.0, (mv_score_val / 100.0) * 25.0)
 
-        robustness_score = round(max(0.0, min(100.0, wf_score + mc_score + mv_score)), 1)
+        pl_score_val = plateau_res.get("plateau_score", 0.0)
+        pl_score = min(20.0, (pl_score_val / 100.0) * 20.0)
+
+        robustness_score = round(max(0.0, min(100.0, wf_score + mc_score + mv_score + pl_score)), 1)
 
         wf_pass_rate = wf_res.get("pass_rate_pct", 0.0)
         if robustness_score >= 65.0 and wfe >= 0.50 and p95_dd <= 15.0 and wf_pass_rate >= 60.0:
@@ -711,6 +976,7 @@ class ValidationSuite:
             "walk_forward": wf_res,
             "monte_carlo": mc_res,
             "multiverse": mv_res,
+            "parameter_plateau": plateau_res,
             "tested_at": pd.Timestamp.now().strftime("%Y-%m-%d %H:%M:%S")
         }
 

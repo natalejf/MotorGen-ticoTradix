@@ -1,6 +1,6 @@
 {
-  "name": "Julián F.",
-  "email": "julian.admin@stratix.io",
+  "name": "Admin",
+  "email": "admin@example.com",
   "avatar_url": "https://api.dicebear.com/7.x/bottts/svg?seed=stratix-master",
   "role": "Super Administrador & Fundador",
   "is_admin": true,

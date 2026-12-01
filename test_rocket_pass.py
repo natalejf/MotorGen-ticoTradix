@@ -159,3 +159,19 @@ def test_release_clears_confirmed_group_and_prevents_unconfigured_start():
     c.post('/api/ninja/bridge/'+p['id']+'/pulse',headers=h,json=s)
     assert store.get('ninja_config_ack',p['id'])['group_id'] is None
     assert c.post('/api/ninja/connections/'+p['id']+'/start',json={}).status_code==409
+
+
+def test_native_ownership_recognizes_localized_flatten_order_names():
+    from pathlib import Path
+    for rel in ('ninjatrader/StratixCandleService.cs', 'ninjatrader/RocketPassService.cs', 'ninjatrader/StratixConnector.cs'):
+        code = Path(rel).read_text(encoding='utf-8')
+        assert '"Cerrar"' in code, f'{rel} must recognize Spanish NT8 Flatten order name Cerrar'
+        assert 'candleFlattenRequested' in code, f'{rel} must track own QueueFlatten requests'
+
+
+def test_rocket_uses_safe_order_snapshots_and_does_not_cancel_partial_tp():
+    from pathlib import Path
+    code = Path('ninjatrader/RocketPassService.cs').read_text(encoding='utf-8')
+    assert 'SafeOrders(' in code and 'SafePositions(' in code
+    assert 'candleLastFlatten' in code
+    assert 'order.OrderState==OrderState.Filled||order.Filled>=order.Quantity' in code

@@ -800,6 +800,12 @@ function buildExplorationConfig() {
     mv_universes: parseInt(document.getElementById('input-explore-mv-universes')?.value) || 25,
     wf_windows: parseInt(document.getElementById('input-explore-wf-windows')?.value) || 4,
 
+    // Cerebro Evolutivo v2 (Islas + Pareto NSGA-II + Anti-Bloat)
+    island_model: document.getElementById('check-island-model')?.checked ?? true,
+    num_islands: parseInt(document.getElementById('input-num-islands')?.value) || 3,
+    use_pareto: document.getElementById('check-use-pareto')?.checked ?? true,
+    complexity_penalty: (document.getElementById('check-anti-bloat')?.checked ?? true) ? 0.03 : 0.0,
+
     // Classification criteria
     min_win_rate: Number(document.getElementById('input-min-wr').value || 40.0),
     min_trades: parseInt(document.getElementById('input-min-trades').value) || 30,
@@ -984,6 +990,21 @@ function renderCounters(data) {
   const resultsBadge = document.getElementById('results-count-badge');
   if (resultsBadge) {
     resultsBadge.textContent = `${data.candidates_count || 0} Algoritmos Aprobados`;
+  }
+
+  const speedEl = document.getElementById('kpi-engine-speed');
+  if (speedEl) {
+    const eps = Number(data.evals_per_sec || 0).toFixed(1);
+    const accel = data.numba_enabled === false ? 'Python' : 'Numba JIT';
+    speedEl.textContent = `${eps}/s · ${accel}`;
+  }
+  const brainEl = document.getElementById('kpi-engine-brain');
+  if (brainEl) {
+    const isl = data.islands_count || 1;
+    const mutPct = Math.round((data.mutation_rate ?? 0.35) * 100);
+    const paretoLbl = data.pareto_enabled === false ? 'Simple' : `Pareto${data.pareto_front_size ? ` (${data.pareto_front_size})` : ''}`;
+    const stagLbl = (data.stagnation_gens || 0) >= 3 ? ` · Adapt.` : '';
+    brainEl.textContent = `${isl > 1 ? isl + ' Islas' : '1 Pob.'} · ${paretoLbl} · Mut ${mutPct}%${stagLbl}`;
   }
 }
 
@@ -1246,9 +1267,10 @@ async function openCandidateModal(candidateId) {
     if (saveBtn) {
       saveBtn.onclick = () => saveSingleStrategy(cand.strategy.id);
     }
-    document.getElementById('btn-export-mql5').onclick = () => window.open(`/api/candidate/${cand.strategy.id}/export/mq5`, '_blank');
-    document.getElementById('btn-export-python').onclick = () => window.open(`/api/candidate/${cand.strategy.id}/export/python`, '_blank');
-    document.getElementById('btn-export-json').onclick = () => window.open(`/api/candidate/${cand.strategy.id}/export/json`, '_blank');
+    const exportJsonBtn = document.getElementById('btn-export-json');
+    if (exportJsonBtn) {
+      exportJsonBtn.onclick = () => window.open(`/api/candidate/${cand.strategy.id}/export/json`, '_blank');
+    }
 
     document.getElementById('validation-results-container').classList.add('hidden');
 
@@ -1350,7 +1372,7 @@ function renderTradesTable(trades) {
 async function runDeepValidation(candidateId) {
   const btn = document.getElementById('btn-run-validation');
   const originalText = btn.innerHTML;
-  btn.innerHTML = `<span class="animate-spin inline-block w-3 h-3 border-2 border-black border-t-transparent rounded-full mr-2"></span> Ejecutando Walk-Forward y Multiverso...`;
+  btn.innerHTML = `<span class="animate-spin inline-block w-3 h-3 border-2 border-black border-t-transparent rounded-full mr-2"></span> Ejecutando Validación (4 Capas)...`;
   btn.disabled = true;
 
   try {
@@ -1400,6 +1422,36 @@ async function runDeepValidation(candidateId) {
         <span class="tn-badge ${mv.passed ? 'tn-badge-white' : ''}">${mv.passed ? 'SUPERADO (ALTA VENTAJA)' : (mv.verdict || 'FRÁGIL')}</span>
       </div>
     `;
+
+    const pl = val.parameter_plateau;
+    const plEl = document.getElementById('val-plateau-status');
+    if (pl && plEl) {
+      plEl.innerHTML = `
+        <div class="flex items-center justify-between p-3 rounded bg-[#16161c] border border-[#2a2a34]">
+          <div>
+            <div class="text-xs font-semibold text-white">Meseta de Parámetros ±20% (Score: ${pl.plateau_score}/100 · ${pl.profitable_pct}% vecinos rentables)</div>
+            <div class="text-[11px] text-[#a0a0ab]">${pl.profitable_neighbors}/${pl.total_neighbors} vecinos en verde · Degradación media: ${pl.degradation_pct}% · Sharpe mediano: ${pl.median_neighbor_sharpe}</div>
+          </div>
+          <span class="tn-badge ${pl.passed ? 'tn-badge-white' : ''}">${pl.passed ? 'MESETA SÓLIDA' : (pl.verdict || 'PICO FRÁGIL')}</span>
+        </div>
+      `;
+    }
+
+    const mc = val.monte_carlo;
+    const mcEl = document.getElementById('val-mc-status');
+    if (mc && mcEl) {
+      const cs = mc.cost_stress;
+      const stressTxt = cs ? ` · Estrés ${cs.multiplier}x costos: ${cs.return_pct >= 0 ? '+' : ''}${cs.return_pct}% (${cs.passed ? '✓' : '✗'})` : '';
+      mcEl.innerHTML = `
+        <div class="flex items-center justify-between p-3 rounded bg-[#16161c] border border-[#2a2a34]">
+          <div>
+            <div class="text-xs font-semibold text-white">Monte Carlo ${mc.n_simulations} iter (${mc.profitable_pct}% rentables · P95 DD: ${mc.drawdown_p95_pct}%)</div>
+            <div class="text-[11px] text-[#a0a0ab]">Prob. ruina (&gt;20% DD): ${mc.ruin_probability_pct}% · Retorno P5: $${mc.return_p5_usd}${stressTxt}</div>
+          </div>
+          <span class="tn-badge ${mc.passed ? 'tn-badge-white' : ''}">${mc.passed ? 'SUPERADO' : 'VULNERABLE'}</span>
+        </div>
+      `;
+    }
 
     const pf = val.prop_firm;
     document.getElementById('val-prop-status').innerHTML = `
@@ -3544,7 +3596,7 @@ async function runBatchRetest() {
   }
   if (progressBox) progressBox.classList.remove('hidden');
   if (progressBar) progressBar.style.width = '20%';
-  if (progressText) progressText.textContent = `Analizando estrategias del lote "${folder}" con Walk-Forward y Monte Carlo...`;
+  if (progressText) progressText.textContent = `Analizando estrategias del lote "${folder}" con las 4 capas (WF, Monte Carlo, Multiverso y Meseta)...`;
   if (progressCounter) progressCounter.textContent = '20%';
 
   try {
@@ -3628,11 +3680,16 @@ function renderRetestCards() {
     const wf = r.walk_forward || {};
     const mc = r.monte_carlo || {};
     const mv = r.multiverse || {};
+    const pl = r.parameter_plateau || {};
+    const cs = mc.cost_stress || null;
 
     const wfeVal = Number(wf.overall_wfe || 0).toFixed(2);
     const mcP95Dd = Number(mc.drawdown_p95_pct || 0).toFixed(1);
     const mcProfPct = Number(mc.profitable_pct || 0).toFixed(1);
     const mvProfPct = Number(mv.profitable_pct || 0).toFixed(1);
+    const plScore = pl.plateau_score != null ? Number(pl.plateau_score).toFixed(1) : '--';
+    const plProfPct = pl.profitable_pct != null ? `${Number(pl.profitable_pct).toFixed(0)}% vecinos` : 'Pendiente';
+    const stressSub = cs ? `Estrés ${cs.multiplier}x: ${cs.return_pct >= 0 ? '+' : ''}${cs.return_pct}%` : 'Peor caso 95% conf.';
 
     return `
       <div class="candidate-card group flex flex-col justify-between p-4 ${isApp ? 'border-emerald-500/30 hover:border-emerald-400' : ''}">
@@ -3656,7 +3713,7 @@ function renderRetestCards() {
           <!-- Robustness Score Bar -->
           <div class="p-2.5 rounded bg-[#08080c] border border-[#202028] mb-3">
             <div class="flex items-center justify-between text-xs mb-1">
-              <span class="text-[10px] text-[#71717a] uppercase font-bold">TradingNote Robustness Score</span>
+              <span class="text-[10px] text-[#71717a] uppercase font-bold">Stratix Robustness Score</span>
               <span class="font-mono font-bold ${isApp ? 'text-emerald-400' : 'text-white'}">${r.robustness_score || 0} / 100</span>
             </div>
             <div class="w-full bg-[#1c1c24] h-1.5 rounded-full overflow-hidden">
@@ -3667,24 +3724,24 @@ function renderRetestCards() {
           <!-- 4 Layers Metrics Grid -->
           <div class="grid grid-cols-2 gap-2 text-center text-xs">
             <div class="p-2 rounded bg-[#09090c] border border-[#1e1e26]">
-              <div class="text-[9px] text-[#71717a] uppercase font-bold">Walk-Forward WFE</div>
+              <div class="text-[9px] text-[#71717a] uppercase font-bold">1. Walk-Forward WFE</div>
               <div class="text-xs font-mono font-bold text-white mt-0.5">${wfeVal}</div>
               <div class="text-[9px] text-[#a0a0ab]">${wfeVal >= 0.5 ? '✓ Robustez Temporal' : '⚠ Sobreajuste'}</div>
             </div>
             <div class="p-2 rounded bg-[#09090c] border border-[#1e1e26]">
-              <div class="text-[9px] text-[#71717a] uppercase font-bold">Monte Carlo P95 DD</div>
-              <div class="text-xs font-mono font-bold text-red-400 mt-0.5">${mcP95Dd}%</div>
-              <div class="text-[9px] text-[#a0a0ab]">Peor caso 95% conf.</div>
+              <div class="text-[9px] text-[#71717a] uppercase font-bold">2. Monte Carlo P95 DD</div>
+              <div class="text-xs font-mono font-bold text-red-400 mt-0.5">${mcP95Dd}% <span class="text-[10px] text-emerald-400">(${mcProfPct}%)</span></div>
+              <div class="text-[9px] text-[#a0a0ab]">${stressSub}</div>
             </div>
             <div class="p-2 rounded bg-[#09090c] border border-[#1e1e26]">
-              <div class="text-[9px] text-[#71717a] uppercase font-bold">MC Rentable (1000 iter)</div>
-              <div class="text-xs font-mono font-bold text-emerald-400 mt-0.5">${mcProfPct}%</div>
-              <div class="text-[9px] text-[#a0a0ab]">Escenarios en verde</div>
-            </div>
-            <div class="p-2 rounded bg-[#09090c] border border-[#1e1e26]">
-              <div class="text-[9px] text-[#71717a] uppercase font-bold">Multiverso Profitable</div>
+              <div class="text-[9px] text-[#71717a] uppercase font-bold">3. Multiverso</div>
               <div class="text-xs font-mono font-bold text-white mt-0.5">${mvProfPct}%</div>
               <div class="text-[9px] text-[#a0a0ab]">Mercados sintéticos</div>
+            </div>
+            <div class="p-2 rounded bg-[#09090c] border border-[#1e1e26]">
+              <div class="text-[9px] text-[#71717a] uppercase font-bold">4. Meseta ±20%</div>
+              <div class="text-xs font-mono font-bold ${pl.passed ? 'text-emerald-400' : 'text-white'} mt-0.5">${plScore}${plScore !== '--' ? '/100' : ''}</div>
+              <div class="text-[9px] text-[#a0a0ab]">${plProfPct}</div>
             </div>
           </div>
         </div>

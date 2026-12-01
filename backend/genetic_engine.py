@@ -15,6 +15,7 @@ Implements:
 
 import math
 import copy
+import time
 import random
 import threading
 import numpy as np
@@ -24,8 +25,73 @@ from backend.strategy import Strategy, Condition
 from backend.operators import compatible
 from backend.exploration_policy import ACCOUNT_LIMITS, normalize_config
 from backend.backtester import backtester, BacktestResult
+from backend.numba_kernels import NUMBA_AVAILABLE
 from backend.validation import validation_suite
 from backend.data_manager import data_manager
+
+
+def _pareto_rank_and_crowding(objectives: List[Tuple[float, float, float]]) -> Tuple[List[int], List[float]]:
+    """
+    NSGA-II fast non-dominated sorting + crowding distance (all objectives MAXIMIZED).
+    Returns (ranks, crowding_distances) aligned with `objectives`.
+    """
+    n = len(objectives)
+    if n == 0:
+        return [], []
+    domination_count = [0] * n
+    dominated_by: List[List[int]] = [[] for _ in range(n)]
+    fronts: List[List[int]] = [[]]
+
+    for p in range(n):
+        op0, op1, op2 = objectives[p]
+        for q in range(n):
+            if p == q:
+                continue
+            oq0, oq1, oq2 = objectives[q]
+            if (op0 >= oq0 and op1 >= oq1 and op2 >= oq2) and (op0 > oq0 or op1 > oq1 or op2 > oq2):
+                dominated_by[p].append(q)
+            elif (oq0 >= op0 and oq1 >= op1 and oq2 >= op2) and (oq0 > op0 or oq1 > op1 or oq2 > op2):
+                domination_count[p] += 1
+        if domination_count[p] == 0:
+            fronts[0].append(p)
+
+    ranks = [0] * n
+    i = 0
+    while i < len(fronts) and fronts[i]:
+        next_front: List[int] = []
+        for p in fronts[i]:
+            ranks[p] = i
+            for q in dominated_by[p]:
+                domination_count[q] -= 1
+                if domination_count[q] == 0:
+                    next_front.append(q)
+        i += 1
+        if next_front:
+            fronts.append(next_front)
+
+    crowding = [0.0] * n
+    for front in fronts:
+        m = len(front)
+        if m == 0:
+            continue
+        if m <= 2:
+            for idx in front:
+                crowding[idx] = float("inf")
+            continue
+        for obj_i in range(3):
+            sorted_f = sorted(front, key=lambda idx: objectives[idx][obj_i])
+            crowding[sorted_f[0]] = float("inf")
+            crowding[sorted_f[-1]] = float("inf")
+            min_v = objectives[sorted_f[0]][obj_i]
+            max_v = objectives[sorted_f[-1]][obj_i]
+            span = max_v - min_v
+            if span <= 1e-12:
+                continue
+            for k in range(1, m - 1):
+                if not math.isinf(crowding[sorted_f[k]]):
+                    crowding[sorted_f[k]] += (objectives[sorted_f[k + 1]][obj_i] - objectives[sorted_f[k - 1]][obj_i]) / span
+
+    return ranks, crowding
 
 # ---------------------------------------------------------------------------
 # INDICATOR UNIVERSE (32) with From/Step/To ranges per parameter
@@ -324,6 +390,15 @@ class GeneticEngine:
         self.seen_signatures: set = set()
         self.seen_perf_signatures: set = set()
 
+        # Evolutionary Brain & Speed Telemetry
+        self.started_at: float = 0.0
+        self.mutation_rate: float = 0.35
+        self.stagnation_gens: int = 0
+        self.islands_count: int = 1
+        self.pareto_enabled: bool = True
+        self.pareto_front_size: int = 0
+        self.best_raw_fitness: float = -1e18
+
         self.lock = threading.Lock()
 
     def reset_state(self):
@@ -343,6 +418,13 @@ class GeneticEngine:
             self.seen_signatures = set()
             self.seen_perf_signatures = set()
             self.total_combinations = 0
+            self.started_at = time.perf_counter()
+            self.mutation_rate = 0.35
+            self.stagnation_gens = 0
+            self.islands_count = 1
+            self.pareto_enabled = True
+            self.pareto_front_size = 0
+            self.best_raw_fitness = -1e18
 
     def log(self, msg: str):
         with self.lock:
@@ -927,38 +1009,50 @@ class GeneticEngine:
     # FITNESS & CLASSIFICATION EVALUATION
     # =========================================================================
 
-    def calculate_fitness(self, metrics: Dict[str, Any], objective: str = "tn_score") -> float:
+    def calculate_fitness(
+        self,
+        metrics: Dict[str, Any],
+        objective: str = "tn_score",
+        complexity_count: int = 0,
+        complexity_penalty: float = 0.0,
+    ) -> float:
         if metrics["total_trades"] < 5:
             return -9999.0
 
         if objective == "tn_score":
-            return float(metrics["tn_score"])
+            base = float(metrics["tn_score"])
         elif objective == "sharpe":
-            return float(metrics["sharpe_ratio"])
+            base = float(metrics["sharpe_ratio"])
         elif objective == "sortino":
-            return float(metrics["sortino_ratio"])
+            base = float(metrics["sortino_ratio"])
         elif objective == "calmar":
-            return float(metrics["calmar_ratio"])
+            base = float(metrics["calmar_ratio"])
         elif objective == "pnl":
-            return float(metrics["total_return_usd"])
+            base = float(metrics["total_return_usd"])
         elif objective == "drawdown":
-            return -float(metrics["max_drawdown_pct"])
+            base = -float(metrics["max_drawdown_pct"])
         elif objective == "profit_factor":
-            return float(metrics["profit_factor"])
+            base = float(metrics["profit_factor"])
         elif objective == "expectancy":
-            return float(metrics["expectancy_usd"])
+            base = float(metrics["expectancy_usd"])
         elif objective == "win_rate":
-            return float(metrics["win_rate_pct"])
+            base = float(metrics["win_rate_pct"])
         elif objective == "recovery_factor":
-            return float(metrics["recovery_factor"])
+            base = float(metrics["recovery_factor"])
         elif objective == "pass_rate":
             # Higher is better; uses tn_score as proxy when pass_rate not yet computed
-            return float(metrics.get("pass_rate_pct", metrics["tn_score"]))
+            base = float(metrics.get("pass_rate_pct", metrics["tn_score"]))
         else:
-            return float(metrics["tn_score"])
+            base = float(metrics["tn_score"])
+
+        # Gentle anti-bloat penalty for extra conditions beyond 2 total conditions
+        if complexity_penalty > 0.0 and complexity_count > 2 and base > 0.0:
+            factor = max(0.5, 1.0 - complexity_penalty * float(complexity_count - 2))
+            base *= factor
+        return base
 
     # =========================================================================
-    # BATCH EVALUATION (serial or parallel)
+    # BATCH EVALUATION (serial or persistent parallel pool)
     # =========================================================================
 
     def _evaluate_batch(
@@ -967,7 +1061,8 @@ class GeneticEngine:
         dfs: Any,  # Dict[str, pd.DataFrame] or single pd.DataFrame
         initial_deposit: float,
         bt_kwargs: Dict[str, Any],
-        parallel_workers: int = 0
+        parallel_workers: int = 0,
+        executor: Any = None,
     ) -> List[BacktestResult]:
         # Normalize to dict keyed by f"{symbol}_{timeframe}"
         if isinstance(dfs, pd.DataFrame):
@@ -987,19 +1082,22 @@ class GeneticEngine:
 
         if parallel_workers and parallel_workers > 1 and len(population) > 4:
             try:
-                import base64, pickle
-                from concurrent.futures import ProcessPoolExecutor
-                payload_b64 = base64.b64encode(
-                    pickle.dumps(dfs_map, protocol=pickle.HIGHEST_PROTOCOL)
-                ).decode()
                 payloads = [(s.to_dict(), initial_deposit) for s in population]
-                with ProcessPoolExecutor(
-                    max_workers=parallel_workers,
-                    initializer=_init_worker,
-                    initargs=(payload_b64, bt_kwargs)
-                ) as ex:
-                    chunk = max(1, len(population) // (parallel_workers * 2))
-                    raw = list(ex.map(_worker_eval, payloads, chunksize=chunk))
+                chunk = max(1, len(population) // (parallel_workers * 2))
+                if executor is not None:
+                    raw = list(executor.map(_worker_eval, payloads, chunksize=chunk))
+                else:
+                    import base64, pickle
+                    from concurrent.futures import ProcessPoolExecutor
+                    payload_b64 = base64.b64encode(
+                        pickle.dumps(dfs_map, protocol=pickle.HIGHEST_PROTOCOL)
+                    ).decode()
+                    with ProcessPoolExecutor(
+                        max_workers=parallel_workers,
+                        initializer=_init_worker,
+                        initargs=(payload_b64, bt_kwargs)
+                    ) as ex:
+                        raw = list(ex.map(_worker_eval, payloads, chunksize=chunk))
                 results = []
                 for r in raw:
                     results.append(BacktestResult(
@@ -1257,6 +1355,7 @@ class GeneticEngine:
         config: Dict[str, Any],
         on_progress: Optional[Callable[[Dict[str, Any]], None]]
     ):
+        persistent_pool = None
         try:
             symbol = config.get("symbol", "EURUSD")
             timeframe = config.get("timeframe", "1h")
@@ -1474,6 +1573,47 @@ class GeneticEngine:
             self.log(f"Datos históricos listos: {len(dfs_map)} pares | "
                      f"ej. {len(first_df)} velas ({first_df.index[0].date()} a {first_df.index[-1].date()}).")
 
+            # Evolutionary brain configuration (Island Model + Pareto NSGA-II + Anti-Bloat)
+            use_island_model = bool(config.get("island_model", True))
+            req_islands = max(1, min(6, int(config.get("num_islands", 3) or 3)))
+            n_islands = min(req_islands, max(1, pop_size // 6)) if (use_island_model and search_mode == "genetic") else 1
+            migration_interval = max(2, int(config.get("migration_interval", 5) or 5))
+            use_pareto = bool(config.get("use_pareto", True))
+            complexity_penalty = max(0.0, min(0.15, float(config.get("complexity_penalty", 0.03) or 0.0)))
+            self.islands_count = n_islands
+            self.pareto_enabled = use_pareto
+            self.started_at = time.perf_counter()
+
+            if search_mode == "genetic":
+                brain_tags = []
+                if NUMBA_AVAILABLE:
+                    brain_tags.append("Numba JIT")
+                if n_islands > 1:
+                    brain_tags.append(f"{n_islands} Islas")
+                if use_pareto:
+                    brain_tags.append("Pareto NSGA-II")
+                if complexity_penalty > 0:
+                    brain_tags.append("Anti-Bloat")
+                if brain_tags:
+                    self.log(f"🧠 Motor v2 activo: {' | '.join(brain_tags)}")
+
+            # Persistent ProcessPoolExecutor across generations (avoids Windows spawn/re-pickle per gen)
+            if parallel_workers > 1:
+                try:
+                    import base64, pickle
+                    from concurrent.futures import ProcessPoolExecutor
+                    payload_b64 = base64.b64encode(
+                        pickle.dumps(dfs_map, protocol=pickle.HIGHEST_PROTOCOL)
+                    ).decode()
+                    persistent_pool = ProcessPoolExecutor(
+                        max_workers=parallel_workers,
+                        initializer=_init_worker,
+                        initargs=(payload_b64, bt_kwargs)
+                    )
+                except Exception as pe:
+                    persistent_pool = None
+                    self.log(f"⚠ Pool persistente no disponible ({pe}); usando serial.")
+
             all_tested_sharpes: List[float] = []
 
             def make_one(gen: int) -> Strategy:
@@ -1561,7 +1701,13 @@ class GeneticEngine:
                                 }
                             except Exception as he:
                                 self.log(f"⚠ Examen sorpresa falló ({individual.symbol}/{individual.timeframe}): {he}")
-                    individual.fitness = self.calculate_fitness(m, objective=objective)
+                    comp_cnt = len(individual.buy_conditions) + len(individual.sell_conditions)
+                    individual.fitness = self.calculate_fitness(
+                        m,
+                        objective=objective,
+                        complexity_count=comp_cnt,
+                        complexity_penalty=complexity_penalty,
+                    )
                     self.tested_count += 1
                     if search_mode == 'genetic':
                         fraction = (ind_idx + 1) / max(pop_size_local, 1)
@@ -1577,7 +1723,10 @@ class GeneticEngine:
 
             def evaluate_population(population,gen):
                 if parallel_workers>1:
-                    results=self._evaluate_batch(population,dfs_map,initial_deposit,bt_kwargs,parallel_workers)
+                    results=self._evaluate_batch(
+                        population, dfs_map, initial_deposit, bt_kwargs,
+                        parallel_workers, executor=persistent_pool
+                    )
                     return handle_results(population,results,gen)
                 evaluated=[]
                 for index,individual in enumerate(population):
@@ -1614,7 +1763,7 @@ class GeneticEngine:
                 return
 
             # =================================================================
-            # GENETIC MODE
+            # GENETIC MODE (Island Model + Pareto NSGA-II + Adaptive Mutation)
             # =================================================================
             population: List[Strategy] = [make_one(0) for _ in range(pop_size)]
             gen = 0
@@ -1627,31 +1776,103 @@ class GeneticEngine:
 
                 evaluated_population = evaluate_population(population,gen)
 
-                if self.should_stop:
+                if self.should_stop or not evaluated_population:
                     break
 
-                evaluated_population.sort(key=lambda x: x.fitness, reverse=True)
+                # Stagnation detection & adaptive mutation rate
+                gen_best = max(x.fitness for x in evaluated_population)
+                if gen_best > self.best_raw_fitness + 1e-4:
+                    self.best_raw_fitness = gen_best
+                    self.stagnation_gens = 0
+                    self.mutation_rate = 0.35
+                else:
+                    self.stagnation_gens += 1
+                    if self.stagnation_gens >= 3:
+                        self.mutation_rate = min(0.70, 0.35 + 0.07 * (self.stagnation_gens - 2))
 
-                next_gen: List[Strategy] = []
-                elite_count = max(2, int(pop_size * 0.10))
-                for e in evaluated_population[:elite_count]:
-                    elite_copy = copy.deepcopy(e)
-                    elite_copy.generation = gen + 1
-                    next_gen.append(elite_copy)
+                # Partition evaluated population into islands
+                island_slices: List[List[Strategy]] = []
+                if n_islands > 1 and len(evaluated_population) >= n_islands * 2:
+                    base_sz = len(evaluated_population) // n_islands
+                    rem = len(evaluated_population) % n_islands
+                    cursor = 0
+                    for isl_i in range(n_islands):
+                        sz = base_sz + (1 if isl_i < rem else 0)
+                        island_slices.append(evaluated_population[cursor: cursor + sz])
+                        cursor += sz
+                else:
+                    island_slices = [list(evaluated_population)]
 
-                while len(next_gen) < pop_size:
-                    t1 = random.sample(evaluated_population, min(3, len(evaluated_population)))
-                    parent_a = max(t1, key=lambda x: x.fitness)
-                    t2 = random.sample(evaluated_population, min(3, len(evaluated_population)))
-                    parent_b = max(t2, key=lambda x: x.fitness)
+                next_islands: List[List[Strategy]] = []
+                total_front0 = 0
 
-                    child = self.crossover(parent_a, parent_b, generation=gen + 1)
-                    if random.random() < 0.35:
-                        child = self.mutate(child, enabled_indicators, enabled_entry_types, enabled_exit_modes)
+                for isl in island_slices:
+                    isl_target_sz = len(isl)
+                    if use_pareto and len(isl) >= 4:
+                        objs = [
+                            (
+                                float(ind.fitness),
+                                -float((ind.metrics or {}).get("max_drawdown_pct", 100.0)),
+                                -float(len(ind.buy_conditions) + len(ind.sell_conditions)),
+                            )
+                            for ind in isl
+                        ]
+                        ranks, crowdings = _pareto_rank_and_crowding(objs)
+                        total_front0 += sum(1 for r in ranks if r == 0)
+                        order = sorted(
+                            range(len(isl)),
+                            key=lambda idx: (ranks[idx], -crowdings[idx], -isl[idx].fitness),
+                        )
+                        ranked_isl = [isl[idx] for idx in order]
+                        rank_lookup = {id(isl[idx]): (ranks[idx], -crowdings[idx], -isl[idx].fitness) for idx in range(len(isl))}
+                    else:
+                        ranked_isl = sorted(isl, key=lambda x: x.fitness, reverse=True)
+                        rank_lookup = None
 
-                    next_gen.append(child)
+                    isl_next: List[Strategy] = []
+                    elite_n = max(1, int(isl_target_sz * 0.12))
+                    for e in ranked_isl[:elite_n]:
+                        elite_copy = copy.deepcopy(e)
+                        elite_copy.generation = gen + 1
+                        isl_next.append(elite_copy)
 
-                population = next_gen
+                    # Inject fresh random immigrants when stagnating to restore diversity
+                    if self.stagnation_gens >= 3 and isl_target_sz >= 6:
+                        n_imm = max(1, int(isl_target_sz * 0.15))
+                        for _ in range(n_imm):
+                            if len(isl_next) < isl_target_sz:
+                                isl_next.append(make_one(gen + 1))
+
+                    while len(isl_next) < isl_target_sz:
+                        k_tour = min(3, len(ranked_isl))
+                        t1 = random.sample(ranked_isl, k_tour)
+                        t2 = random.sample(ranked_isl, k_tour)
+                        if rank_lookup is not None:
+                            parent_a = min(t1, key=lambda x: rank_lookup[id(x)])
+                            parent_b = min(t2, key=lambda x: rank_lookup[id(x)])
+                        else:
+                            parent_a = max(t1, key=lambda x: x.fitness)
+                            parent_b = max(t2, key=lambda x: x.fitness)
+
+                        child = self.crossover(parent_a, parent_b, generation=gen + 1)
+                        if random.random() < self.mutation_rate:
+                            child = self.mutate(child, enabled_indicators, enabled_entry_types, enabled_exit_modes)
+                        isl_next.append(child)
+
+                    next_islands.append(isl_next)
+
+                self.pareto_front_size = total_front0
+
+                # Ring migration between islands every `migration_interval` generations
+                if len(next_islands) > 1 and (gen % migration_interval == 0):
+                    migrants = [copy.deepcopy(isl[0]) for isl in next_islands]
+                    for isl_i in range(len(next_islands)):
+                        dest = next_islands[(isl_i + 1) % len(next_islands)]
+                        if len(dest) > 1:
+                            dest[-1] = migrants[isl_i]
+                    self.log(f"🏝 Migración entre {len(next_islands)} islas (gen {gen}) | Mutación: {int(self.mutation_rate * 100)}%")
+
+                population = [ind for isl in next_islands for ind in isl]
                 if not infinite_mode:
                     self.progress_pct = round(100.0 * gen / max(generations_limit, 1), 1)
 
@@ -1663,6 +1884,11 @@ class GeneticEngine:
             import traceback
             traceback.print_exc()
         finally:
+            if persistent_pool is not None:
+                try:
+                    persistent_pool.shutdown(wait=False, cancel_futures=True)
+                except Exception:
+                    pass
             self.is_running = False
 
     def get_status(self) -> Dict[str, Any]:
@@ -1675,6 +1901,9 @@ class GeneticEngine:
                 avg_win_rate = 0.0
                 avg_sharpe = 0.0
                 best_sharpe = 0.0
+
+            elapsed = max(time.perf_counter() - self.started_at, 0.05) if self.started_at > 0 else 0.0
+            evals_per_sec = round(self.tested_count / elapsed, 1) if (elapsed > 0 and self.tested_count > 0) else 0.0
 
             return {
                 "is_running": self.is_running,
@@ -1693,7 +1922,14 @@ class GeneticEngine:
                 "avg_win_rate": round(avg_win_rate, 1),
                 "best_candidate": self.best_candidate,
                 "log_messages": self.log_messages[-10:],
-                "neural_nodes_count": len(self.neural_nodes)
+                "neural_nodes_count": len(self.neural_nodes),
+                "numba_enabled": bool(NUMBA_AVAILABLE),
+                "evals_per_sec": evals_per_sec,
+                "mutation_rate": round(self.mutation_rate, 2),
+                "stagnation_gens": int(self.stagnation_gens),
+                "islands_count": int(self.islands_count),
+                "pareto_enabled": bool(self.pareto_enabled),
+                "pareto_front_size": int(self.pareto_front_size),
             }
 
     def get_candidates(self) -> List[Dict[str, Any]]:

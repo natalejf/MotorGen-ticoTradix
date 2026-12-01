@@ -133,8 +133,8 @@
             <button id="btn-start-exploration" class="btn-primary text-xs py-1.5 px-4 shadow-lg shadow-white/5 font-bold">
               <span>⚡</span> Iniciar Creación Continua
             </button>
-            <button id="btn-clear-all-phases" class="btn-danger text-xs py-1.5 px-3 flex items-center gap-1" onclick="clearAllPhases()" title="Eliminar todos los resultados y carpetas de todas las fases">
-              <span>🗑</span> Limpiar Todo
+            <button id="btn-clear-all-phases" class="btn-danger text-xs py-1.5 px-3 flex items-center gap-1" onclick="clearAllPhases()" title="Limpiar resultados temporales de exploración, retest y motor de portafolios (conserva tus bibliotecas guardadas)">
+              <span>🗑</span> Limpiar Sesión
             </button>
             <button id="btn-stop-exploration" class="btn-secondary text-xs py-1.5 px-4 hidden text-white border-white font-bold bg-[#1e1e24]">
               <span>⏹</span> Detener Motor
@@ -189,6 +189,11 @@
             <div class="border-l border-[#24242d] pl-6">
               <div class="text-[10px] text-[#71717a] uppercase font-semibold">Depósito Inicial</div>
               <div id="kpi-initial-capital" class="text-base font-mono font-bold text-white">$10,000 USD</div>
+            </div>
+            <div class="border-l border-[#24242d] pl-6">
+              <div class="text-[10px] text-[#71717a] uppercase font-semibold">Velocidad &amp; Cerebro</div>
+              <div id="kpi-engine-speed" class="text-sm font-mono font-bold text-emerald-400">0.0/s · Numba JIT</div>
+              <div id="kpi-engine-brain" class="text-[10px] text-[#a0a0ab]">3 Islas · Pareto · Mut 35%</div>
             </div>
           </div>
         </section>
@@ -414,6 +419,34 @@
                     <input type="number" id="input-max-indicators" class="tn-input num-tabular text-xs font-bold text-white" value="2" min="1" max="4">
                   </div>
                 </div>
+              </div>
+
+              <!-- Cerebro Evolutivo v2 (Islas + Pareto NSGA-II + Anti-Bloat) -->
+              <div class="mt-4 pt-4 border-t border-[#22222a] grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div class="p-3 bg-[#0d0d12] border border-[#20202a] rounded-lg flex items-center justify-between gap-2">
+                  <label class="flex items-center gap-2.5 cursor-pointer flex-1">
+                    <input type="checkbox" id="check-island-model" checked class="w-4 h-4 accent-white">
+                    <div>
+                      <span class="text-xs font-semibold text-white block">Modelo de Islas</span>
+                      <span class="text-[10px] text-[#a0a0ab]">Sub-poblaciones paralelas con migración y mutación adaptativa</span>
+                    </div>
+                  </label>
+                  <input type="number" id="input-num-islands" class="tn-input num-tabular text-xs w-14 text-center" value="3" min="2" max="6" title="Cantidad de islas">
+                </div>
+                <label class="p-3 bg-[#0d0d12] border border-[#20202a] rounded-lg flex items-center gap-2.5 cursor-pointer">
+                  <input type="checkbox" id="check-use-pareto" checked class="w-4 h-4 accent-white">
+                  <div>
+                    <span class="text-xs font-semibold text-white block">Selección Pareto (NSGA-II)</span>
+                    <span class="text-[10px] text-[#a0a0ab]">Co-optimiza Retorno/Score, menor Drawdown y simplicidad</span>
+                  </div>
+                </label>
+                <label class="p-3 bg-[#0d0d12] border border-[#20202a] rounded-lg flex items-center gap-2.5 cursor-pointer">
+                  <input type="checkbox" id="check-anti-bloat" checked class="w-4 h-4 accent-white">
+                  <div>
+                    <span class="text-xs font-semibold text-white block">Anti-Bloat (Simplicidad)</span>
+                    <span class="text-[10px] text-[#a0a0ab]">Penaliza reglas redundantes para reducir sobreajuste</span>
+                  </div>
+                </label>
               </div>
 
               <!-- Validadores Adicionales (Walk-Forward + Multiverso durante la exploración) -->
@@ -1140,7 +1173,7 @@
                 <span>/</span>
                 <span class="text-white font-medium">Bucle de Robustez Stratix</span>
               </div>
-              <h1 class="text-sm font-bold text-white tracking-wide mt-0.5">Retest Anti-Sobreajuste: Walk-Forward OOS & Monte Carlo</h1>
+              <h1 class="text-sm font-bold text-white tracking-wide mt-0.5">Retest Anti-Sobreajuste (4 Capas): Walk-Forward, Monte Carlo, Multiverso y Meseta</h1>
             </div>
           </div>
           <div class="flex items-center gap-3">
@@ -1222,20 +1255,24 @@
 
               <!-- Capas Activas (Col span 2) -->
               <div class="col-span-2 space-y-1">
-                <label class="text-xs font-semibold text-white">Capas de Validación Stratix:</label>
-                <div class="grid grid-cols-3 gap-2 mt-1">
-                  <label class="flex items-center gap-1.5 p-2 rounded bg-[#0a0a0e] border border-[#22222c] text-xs text-white cursor-pointer">
-                    <input type="checkbox" id="chk-retest-wf" checked class="accent-white">
-                    <span>Walk-Forward (OOS 1/4)</span>
-                  </label>
-                  <label class="flex items-center gap-1.5 p-2 rounded bg-[#0a0a0e] border border-[#22222c] text-xs text-white cursor-pointer">
-                    <input type="checkbox" id="chk-retest-mc" checked class="accent-white">
-                    <span>Monte Carlo (1000 iter)</span>
-                  </label>
-                  <label class="flex items-center gap-1.5 p-2 rounded bg-[#0a0a0e] border border-[#22222c] text-xs text-white cursor-pointer">
-                    <input type="checkbox" id="chk-retest-mv" checked class="accent-white">
-                    <span>Multiverso (Sintético)</span>
-                  </label>
+                <label class="text-xs font-semibold text-white">Pipeline Completo de 4 Capas Stratix:</label>
+                <div class="grid grid-cols-2 gap-2 mt-1">
+                  <div class="flex items-center gap-2 p-2 rounded bg-[#0a0a0e] border border-[#22222c] text-xs text-white">
+                    <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+                    <span>1. Walk-Forward (OOS 1/4)</span>
+                  </div>
+                  <div class="flex items-center gap-2 p-2 rounded bg-[#0a0a0e] border border-[#22222c] text-xs text-white">
+                    <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+                    <span>2. Monte Carlo + Estrés 1.5x</span>
+                  </div>
+                  <div class="flex items-center gap-2 p-2 rounded bg-[#0a0a0e] border border-[#22222c] text-xs text-white">
+                    <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+                    <span>3. Multiverso Sintético</span>
+                  </div>
+                  <div class="flex items-center gap-2 p-2 rounded bg-[#0a0a0e] border border-[#22222c] text-xs text-white">
+                    <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+                    <span>4. Meseta de Parámetros ±20%</span>
+                  </div>
                 </div>
               </div>
             </div>
@@ -1243,7 +1280,7 @@
             <!-- Barra de Progreso y Estado -->
             <div id="retest-progress-box" class="hidden p-3 rounded-lg bg-[#09090c] border border-[#202028]">
               <div class="flex items-center justify-between text-xs mb-1.5">
-                <span id="retest-progress-text" class="text-white font-medium">Ejecutando Walk-Forward y Monte Carlo...</span>
+                <span id="retest-progress-text" class="text-white font-medium">Ejecutando las 4 capas de validación...</span>
                 <span id="retest-progress-counter" class="font-mono text-emerald-400 font-bold">0%</span>
               </div>
               <div class="w-full bg-[#1c1c24] h-2 rounded-full overflow-hidden">
@@ -1697,9 +1734,9 @@
           <div class="flex items-center justify-between">
             <div>
               <h4 class="text-xs font-semibold text-white uppercase tracking-wider">Validación de Robustez Anti-Overfitting</h4>
-              <p class="text-[11px] text-[#71717a]">Someter al algoritmo a Walk-Forward temporal (validación o reoptimización) y multiverso con regímenes.</p>
+              <p class="text-[11px] text-[#71717a]">Someter al algoritmo a Walk-Forward, Multiverso, Monte Carlo (estrés 1.5x) y Meseta de Parámetros ±20%.</p>
             </div>
-            <button id="btn-run-validation" class="btn-primary text-xs py-1.5 px-3">⚡ Ejecutar Walk-Forward y Multiverso</button>
+            <button id="btn-run-validation" class="btn-primary text-xs py-1.5 px-3">⚡ Ejecutar Validación Completa</button>
           </div>
           <div class="grid grid-cols-2 md:grid-cols-7 gap-2 text-[10px]">
             <div>
@@ -1745,6 +1782,8 @@
           <div id="validation-results-container" class="space-y-2 hidden pt-2">
             <div id="val-wf-status"></div>
             <div id="val-mv-status"></div>
+            <div id="val-plateau-status"></div>
+            <div id="val-mc-status"></div>
             <div id="val-prop-status"></div>
           </div>
         </div>
@@ -1773,8 +1812,6 @@
         <div class="text-xs text-[#71717a]">Guarda esta estrategia y asígnala desde Copy Master → Algoritmos y portafolios.</div>
         <div class="flex items-center gap-2">
           <button id="btn-save-strategy" class="btn-primary text-xs">💾 Guardar Estrategia</button>
-          <button id="btn-export-mql5" class="hidden" disabled title="Exportador no disponible">Exportar MT5</button>
-          <button id="btn-export-python" class="hidden" disabled title="Exportador no disponible">Exportar Python</button>
           <button id="btn-export-json" class="btn-secondary text-xs">📋 Exportar JSON</button>
         </div>
       </div>

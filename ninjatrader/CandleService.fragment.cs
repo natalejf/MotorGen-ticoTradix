@@ -21,7 +21,7 @@
         private void OnGlobalExecutionUpdate(object sender,ExecutionEventArgs e) {System.Threading.Tasks.Task.Run(()=>{lock(serviceGate){if(State==State.Active){EngineExecution(e);ObserveCandleExecution(e);ProcessAccountExecution(sender,e);}}});}
         private void QueueSubmit(Account a,Order[] orders) {if(!CanExecute(a))throw new Exception("Cuenta sin autorización de ejecución");a.Dispatcher.BeginInvoke(new Action(()=>{try{a.Submit(orders);}catch(Exception ex){Print("Submit rechazado: "+ex.Message);}}));}
         private void QueueCancel(Account a,Order[] orders) {a.Dispatcher.BeginInvoke(new Action(()=>a.Cancel(orders)));}
-        private void QueueFlatten(Account a,Instrument[] symbols) {var owned=symbols.Where(i=>CanManageCandle(a,i)).ToArray();if(CanExecute(a)&&owned.Length>0)a.Dispatcher.BeginInvoke(new Action(()=>{Instrument[] current;lock(serviceGate){current=owned.Where(i=>CanManageCandle(a,i)).ToArray();}if(current.Length>0)a.Flatten(current);}));}
+        private void QueueFlatten(Account a,Instrument[] symbols) {var owned=symbols.Where(i=>CanManageCandle(a,i)).ToArray();if(CanExecute(a)&&owned.Length>0){DateTime lastFl;if(candleLastFlatten.TryGetValue(a.Name,out lastFl)&&(DateTime.UtcNow-lastFl).TotalSeconds<2.0)return;candleLastFlatten[a.Name]=DateTime.UtcNow;candleFlattenRequested[a.Name]=DateTime.UtcNow.AddSeconds(15);a.Dispatcher.BeginInvoke(new Action(()=>{Instrument[] current;lock(serviceGate){current=owned.Where(i=>CanManageCandle(a,i)).ToArray();if(current.Length>0)candleFlattenRequested[a.Name]=DateTime.UtcNow.AddSeconds(15);}if(current.Length>0)a.Flatten(current);}));}}
         private bool PendingOrOpen() {
             foreach(string n in groupAccounts){
                 AccountRiskSettings s;

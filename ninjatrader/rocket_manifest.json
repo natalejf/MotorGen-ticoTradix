@@ -1,8 +1,11 @@
-{
-  "algorithm_source": "C:\\Users\\yo\\OneDrive\\Documentos\\NinjaTrader 8\\bin\\Custom\\Strategies\\TrendLimitGridBot.cs",
-  "algorithm_sha256": "ef570af394ea8d58ab6cb7f21a845636193c12daf9cb3277d6575cf0400311e3",
-  "original_unchanged": true,
-  "shell_sha256": "35b07518800124a3cb676ea29aa4b1a88253cece184c52ef2ecd53dc5a84cfb4",
-  "execution": "SIM_OR_EXPLICIT_EVALUATION_ALLOWLIST",
-  "compile_status": "PENDING"
+﻿{
+    "algorithm_source":  "C:\\Users\\yo\\OneDrive\\Documentos\\NinjaTrader 8\\bin\\Custom\\Strategies\\TrendLimitGridBot.cs",
+    "algorithm_sha256":  "ef570af394ea8d58ab6cb7f21a845636193c12daf9cb3277d6575cf0400311e3",
+    "original_unchanged":  true,
+    "shell_sha256":  "874dfae6b78678dd0d77088274ad1ea3e6a9bde30e643a093f47facf6a278c5a",
+    "execution":  "SIM_OR_EXPLICIT_EVALUATION_ALLOWLIST",
+    "compile_status":  "PENDING",
+    "native_compile_status":  "COMPILECHECK_OK_NT8_REFERENCES_RUNTIME_PENDING",
+    "compile_checked_at":  "2026-11-24T15:42:32.1333978Z",
+    "integrated_sha256":  "34f4080e4d42fcca3ac91a916a5d5e2b10bddb3e0bc539156f082243cb0b2a94"
 }
