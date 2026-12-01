@@ -335,6 +335,26 @@ class MT5Connector:
             return not any(p.magic == cfg.mt5_magic for p in (*positions, *orders))
         return cfg.mode == 'dry_run' or await asyncio.to_thread(check)
 
+    async def discover(self):
+        """Read the open terminal; never log in, change accounts, enable trading or place an order."""
+        def read():
+            try:
+                import MetaTrader5 as mt5
+            except ImportError:
+                return {'connected': False, 'error': 'Instala MetaTrader5 en el Python que ejecuta Stratix.'}
+            if not self._ensure_mt5(mt5):
+                return {'connected': False, 'error': 'No se pudo conectar con el terminal MT5 abierto.'}
+            acc, terminal = mt5.account_info(), mt5.terminal_info()
+            if acc is None or terminal is None:
+                return {'connected': False, 'error': 'MT5 no tiene una cuenta iniciada.'}
+            symbols = mt5.symbols_get()
+            return {'connected': bool(terminal.connected), 'login': int(acc.login), 'server': acc.server,
+                    'currency': acc.currency, 'hedging': acc.margin_mode == mt5.ACCOUNT_MARGIN_MODE_RETAIL_HEDGING,
+                    'algo_trading': bool(terminal.trade_allowed and acc.trade_allowed and acc.trade_expert and not terminal.tradeapi_disabled),
+                    'demo': acc.trade_mode == mt5.ACCOUNT_TRADE_MODE_DEMO,
+                    'symbols': [s.name for s in symbols or [] if s.visible or any(k in s.name.upper() for k in ('USTEC', 'NAS100', 'BTCUSD', 'ETHUSD', 'US500'))], 'error': ''}
+        return await asyncio.to_thread(read)
+
     async def check_ticket_closed_profit(self, cfg: PlanConfig, ticket: int) -> Optional[float]:
         """Devuelve el profit cerrado en USD si el ticket ya cerró en MT5; None si sigue abierto."""
         if ticket <= 0 or cfg.mode == "dry_run":

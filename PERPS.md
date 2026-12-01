@@ -4,6 +4,16 @@ El menú **Perps → Copiador Perps/MT5** integra el roadmap del copiador origin
 
 ## Arranque y configuración
 
+### Gestor de cuentas y verificación real
+
+El menú **Cuentas Perps** permite crear varias conexiones MFP/MT5, editarlas, verificar cada una y asignarlas al copiador. Para MT5, **Detectar terminal abierto** carga login/servidor y los símbolos disponibles sin enviar operaciones ni habilitar permisos. Para MFP, guarda la clave oficial, verifica para cargar las cuentas, selecciona una cuenta y vuelve a verificar.
+
+**Verificar conexiones** en el copiador ahora realiza un diagnóstico real de solo lectura, aun cuando el plan esté en simulador. El resultado aparece separado de los balances simulados. Crear, verificar y asignar conexiones conserva el modo del plan y no enciende el controlador.
+
+Con **Copiar entradas manuales** y simulador encendido, el controlador espera los botones Long/Short; no abre operaciones por una señal EMA inventada. El modo **Balanza automática** es el que utiliza EMA.
+
+Las conexiones MFP son independientes de MT5 y quedan preparadas para un ejecutor directo. Actualmente PropPass/RocketPass ejecutan en NinjaTrader: sus algoritmos todavía requieren un adaptador MFP y pruebas de órdenes, cancelaciones, OCO, exposición y reinicios para operar directamente sobre esas cuentas. No se pueden activar en MFP mediante sus controles de Futuros existentes. Los algoritmos guardados también necesitan conectar su motor de señales a datos MFP y al ciclo de ejecución de esa API. Esta corrección prioriza las conexiones y el controlador del copiador; no presenta esos adaptadores como implementados.
+
 1. Instala las dependencias de `requirements.txt` y abre Stratix con el lanzador habitual. MT5 y el servidor Stratix deben ejecutarse en el mismo Windows. El control de este módulo está limitado al navegador local; no constituye un puente remoto autenticado para una web alojada en otro equipo.
 2. Abre **Conexiones y plan**. Comienza con **Simulador** y comprueba las dos direcciones, el historial y el roadmap. El simulador muestra resultados teóricos.
 3. Para probar la integración externa, utiliza una clave MFP `fp_test_` y una cuenta demo MT5 hedging denominada en USD. Aunque MFP sea sandbox, seleccionar **Live** envía operaciones al terminal MT5 configurado: utiliza una cuenta demo.

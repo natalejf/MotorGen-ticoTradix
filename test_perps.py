@@ -2,7 +2,7 @@ import asyncio
 import json
 import sys
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from fastapi import FastAPI
@@ -172,3 +172,69 @@ def test_official_policy_blocks_new_exposure():
     result = FundedRulesGuardian().evaluate(PlanConfig(), CopierProgress(),
         policy={'opening_exposure_restricted':True,'restriction':None,'trading_halt':None})
     assert not result['allowed']
+
+
+def test_manual_simulator_waits_instead_of_opening_ema_trade(tmp_path):
+    svc=SafeCopierService(tmp_path/'state.json')
+    svc.config.autopilot_enabled=True
+    svc.config.operation_mode='manual_mirror'
+    run(svc.run_autopilot_tick())
+    assert svc.progress.active_pair is None
+    assert svc.config.autopilot_enabled
+
+
+def test_real_diagnostics_do_not_verify_simulator(tmp_path):
+    svc=SafeCopierService(tmp_path/'state.json')
+    svc.mt5.discover=AsyncMock(return_value={'connected':True,'demo':True,'login':123,'server':'Demo'})
+    result=run(svc.inspect_connections())
+    assert svc.config.mode=='dry_run'
+    assert not result['simulated']
+    assert not result['mfp']['connected']
+    assert 'API Key' in result['mfp']['error']
+    assert result['mt5']['connected']
+    assert not result['mt5']['ready_live']
+    assert 'Crea una conexión' in result['mt5']['error']
+
+
+def test_connection_registry_redacts_keys_and_invalidates_old_checks(tmp_path):
+    from backend.perps.connections import ConnectionStore, ConnectionInput
+    store=ConnectionStore(tmp_path/'connections.json',MT5Connector())
+    record=store.upsert(ConnectionInput(provider='mfp',name='Test',api_key='fp_test_fake',symbol='NAS100'))
+    assert record['key_configured']
+    assert 'fp_test_fake' not in json.dumps(record)
+    assert 'fp_test_fake' not in store.path.read_text()
+    cid=record['id']
+    with patch.object(MFPApiConnector,'check_health',new=AsyncMock(return_value={'connected':True,'ready_live':False,'accounts':[{'id':'a'}],'error':'Selecciona cuenta'})):
+        checked=run(store.verify(cid))
+    assert checked['verification']['accounts'][0]['id']=='a'
+    assert not checked['verification']['ready_live']
+    store.upsert(ConnectionInput(provider='mfp',name='Renamed',account_id='a'),cid)
+    assert store.config(cid).mfp_api_key=='fp_test_fake'
+    assert store.config(cid).mfp_account_id=='a'
+    reloaded=ConnectionStore(store.path,MT5Connector())
+    assert not reloaded.listing()[0]['verification']['connected']
+
+
+def test_connection_routes_create_verify_assign_without_arming(tmp_path):
+    app=FastAPI();get_service=install_perps_routes(app,tmp_path/'state.json')
+    with TestClient(app) as client:
+        h={'X-Stratix-Perps':'1'}
+        res=client.post('/api/perps/connections',headers=h,json={'provider':'mt5','name':'Demo','login':123,'server':'Demo','symbol':'USTECm'})
+        assert res.status_code==200
+        cid=res.json()['id']
+        svc=get_service();svc.mt5.check_health=AsyncMock(return_value={'connected':True,'error':''})
+        assert client.post(f'/api/perps/connections/{cid}/verify',headers=h,json={}).json()['verification']['ready_live']
+        res=client.post('/api/perps/connections/select',headers=h,json={'mt5':cid})
+        assert res.status_code==200
+        assert res.json()['config']['mt5_login']==123
+        assert res.json()['config']['mode']=='dry_run'
+        assert not res.json()['config']['autopilot_enabled']
+        assert 'encrypted_key' not in client.get('/api/perps/connections').text
+
+
+def test_reset_countdown_in_midnight_buffer(tmp_path):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    svc=SafeCopierService(tmp_path/'state.json')
+    result=svc.get_clock_info(datetime(2026,12,1,0,2,tzinfo=ZoneInfo('America/New_York')))
+    assert result['next_reset_countdown']=='0h 03m'

@@ -231,7 +231,7 @@ class MFPApiConnector:
             if not acc_id:
                 return {
                     "connected": True,
-                    "account": "API conectada (0 cuentas activas)",
+                    "account": "API conectada · selecciona cuenta" if accounts else "API conectada · sin cuentas",
                     "account_id": "",
                     "accounts": accounts,
                     "balance": 0.0,
@@ -242,7 +242,7 @@ class MFPApiConnector:
                     "price": round(px, 2),
                     "ready_live": False,
                     "policy": {},
-                    "error": "Tu API Key funciona (200 OK), pero aún no tienes ninguna cuenta de evaluación/fondeada activa en MyFundedPerps.",
+                    "error": "Selecciona explícitamente una de las cuentas detectadas." if accounts else "La clave funciona, pero no tiene cuentas activas accesibles en este entorno.",
                 }
 
             base = self._base_url(cfg.mfp_api_key)

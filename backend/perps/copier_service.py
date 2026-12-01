@@ -71,8 +71,9 @@ class CopierService:
 
     def get_clock_info(self, now_dt: Optional[datetime] = None) -> dict[str, Any]:
         now = now_dt or _get_broker_now(self.config.reset_timezone)
-        next_midnight = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
-        unlock_dt = next_midnight + timedelta(minutes=self.config.reset_buffer_minutes)
+        unlock_dt = now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(minutes=self.config.reset_buffer_minutes)
+        if unlock_dt <= now:
+            unlock_dt = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(minutes=self.config.reset_buffer_minutes)
         secs_left = max(0, int((unlock_dt - now).total_seconds()))
         hrs, rem = divmod(secs_left, 3600)
         mins = rem // 60

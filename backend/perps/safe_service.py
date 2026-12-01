@@ -18,6 +18,7 @@ class SafeCopierService(CopierService):
         self.journal = {}
         self.fault = ""
         self.checked_at = ""
+        self.diagnostics = {}
         self._secret = ""
         self._secret_path = state_path.with_suffix('.key')
         super().__init__(state_path, **kwargs)
@@ -29,6 +30,8 @@ class SafeCopierService(CopierService):
             except Exception:
                 self.fault = "No se pudo descifrar la API key. Vuelve a configurarla."
         self._save_state()
+        from backend.perps.connections import ConnectionStore
+        self.connection_store = ConnectionStore(state_path.with_name('connections.json'), self.mt5)
 
     def _load_state(self):
         if not self._state_path.exists():
@@ -61,6 +64,7 @@ class SafeCopierService(CopierService):
     def get_snapshot(self):
         snap = super().get_snapshot()
         snap.config = self.config.model_copy(update={'mfp_api_key': ''})
+        snap.diagnostics = self.diagnostics
         snap.safety = {'fault': self.fault, 'journal': self.journal,
                        'checked_at': self.checked_at,
                        'key_configured': bool(self.config.mfp_api_key),
@@ -74,6 +78,33 @@ class SafeCopierService(CopierService):
         result = await super().refresh_connections()
         self.checked_at = utc_now_iso()
         return result
+
+    async def inspect_connections(self):
+        """Explicit real read-only checks, even when the trading plan is in simulation."""
+        cfg = self.config.model_copy(update={'mode': 'live'})
+        async def mfp():
+            from backend.perps.mfp_api_connector import MFPApiConnector
+            connector = MFPApiConnector()
+            try:
+                return await asyncio.wait_for(connector.check_health(cfg), 30)
+            except Exception as exc:
+                return {'connected': False, 'ready_live': False, 'error': str(exc) or 'MFP agotó el tiempo de verificación.'}
+            finally:
+                await connector.disconnect()
+        async def mt5():
+            try:
+                discovered = await asyncio.wait_for(self.mt5.discover(), 15)
+                if not discovered.get('connected'):
+                    return discovered
+                if not cfg.mt5_login or not cfg.mt5_server:
+                    return discovered | {'ready_live': False, 'error': 'Terminal detectado. Crea una conexión MT5 y selecciónala para este copiador.'}
+                result = await self.mt5.check_health(cfg)
+                return discovered | result | {'ready_live': bool(result.get('connected') and not result.get('error'))}
+            except Exception as exc:
+                return {'connected': False, 'ready_live': False, 'error': str(exc) or 'MT5 agotó el tiempo de verificación.'}
+        mfp_result, mt5_result = await asyncio.gather(mfp(), mt5())
+        self.diagnostics = {'mfp': mfp_result, 'mt5': mt5_result, 'checked_at': utc_now_iso(), 'simulated': False}
+        return self.diagnostics
 
     def _guard(self):
         if self.fault or self.journal:
@@ -226,6 +257,8 @@ class SafeCopierService(CopierService):
         if self.journal or (self.fault and not self.progress.active_pair):
             return
         if self.config.mode == 'dry_run':
+            if self.config.operation_mode == 'manual_mirror':
+                return  # Manual simulation is driven by the Long/Short controls, never an invented EMA entry.
             return await super().run_autopilot_tick(now_dt)
         pair = self.progress.active_pair
         if pair:

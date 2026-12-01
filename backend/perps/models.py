@@ -215,6 +215,7 @@ class CopierProgress(BaseModel):
 
 
 class CopierDashboardSnapshot(BaseModel):
+    diagnostics: dict[str, Any] = Field(default_factory=dict)
     safety: dict[str, Any] = Field(default_factory=dict)
     config: PlanConfig
     progress: CopierProgress
