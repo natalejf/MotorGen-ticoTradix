@@ -13,7 +13,7 @@ from test_copy_trading import isolated_store,account,deployment,FakeMT5
 
 
 def test_propfirm_off_cannot_randomize_account_limits_back_on():
-    config=normalize_config(dict(enabled_indicators=['RSI'],prop_firm_filter=False,max_daily_loss_pct=3,max_account_gain_pct=10))
+    config=normalize_config(dict(enabled_indicators=['RSI','EMA'],prop_firm_filter=False,max_daily_loss_pct=3,max_account_gain_pct=10))
     assert all(config[field]==0 for field in ACCOUNT_LIMITS)
     for seed in range(5):
         s=GeneticEngine().create_random_strategy('EURUSD','1h',['RSI'],['MARKET'],['ATR_CLASSIC'],rng=random.Random(seed))
@@ -43,7 +43,7 @@ def test_explicit_averaging_off_and_zero_streak_caps_survive_generation(monkeypa
     monkeypatch.setattr(engine,'create_random_strategy',capture)
     monkeypatch.setattr(module.data_manager,'load_data',lambda *args,**kwargs:sample_frame())
     engine._run_exploration_worker(dict(symbol='EURUSD',timeframe='1h',infinite_mode=False,
-        search_mode='genetic',population_size=4,generations=1,enabled_indicators=['RSI'],
+        search_mode='genetic',population_size=4,generations=1,enabled_indicators=['RSI','EMA'],
         enabled_entry_types=['MARKET'],enabled_exit_modes=['ATR_CLASSIC'],
         averaging_config={'enabled':False},max_consecutive_wins=0,max_consecutive_losses=0,
         validate_during_exploration=False),None)

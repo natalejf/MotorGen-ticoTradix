@@ -462,6 +462,15 @@ class Backtester:
         # de la MISMA estrategia en el TF superior, usando solo barras HTF ya CERRADAS
         # (anti-lookahead: se resta la duración de la vela HTF antes de alinear).
         mtf_tf = getattr(strategy, "mtf_timeframe", None)
+        if mtf_tf and htf_df is None:
+            from backend.execution_contract import TF_SECONDS
+            if TF_SECONDS.get(mtf_tf,0)<=TF_SECONDS.get(strategy.timeframe,0):
+                raise ValueError('La confirmación MTF requiere una temporalidad superior.')
+            htf_df=df.resample(pd.Timedelta(seconds=TF_SECONDS[mtf_tf]),origin='epoch',label='left',closed='left').agg(
+                {'Open':'first','High':'max','Low':'min','Close':'last','Volume':'sum'}).dropna()
+            htf_df.attrs=dict(df.attrs)
+        if mtf_tf and len(htf_df)<2:
+            raise ValueError('No hay suficientes velas de confirmación MTF para validar esta ventana.')
         if mtf_tf and htf_df is not None and len(htf_df) >= 2:
             h_buy, h_sell = self.generate_signal_arrays(htf_df, strategy)
             from backend.execution_contract import align_higher_signals

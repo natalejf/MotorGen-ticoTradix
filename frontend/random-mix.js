@@ -9,11 +9,15 @@
     const families={};
     for(const [key,meta] of Object.entries(catalog))(families[meta.family]??=[]).push(key);
     const groups=shuffle(Object.values(families),rng);
-    return groups.map(keys=>keys[Math.floor(rng()*keys.length)]);
+    const count=Math.min(Object.keys(catalog).length,2+Math.floor(rng()*4));
+    const selected=groups.slice(0,count).map(keys=>keys[Math.floor(rng()*keys.length)]);
+    const remaining=shuffle(Object.keys(catalog).filter(key=>!selected.includes(key)),rng);
+    while(selected.length<count)selected.push(remaining.shift());
+    return selected;
   }
   function orders(rng=Math.random){
-    return {entries:shuffle(['entry-market','entry-limit','entry-stop'],rng).slice(0,1),
-      exits:shuffle(['exit-atr','exit-pips','exit-pct','exit-trailing','exit-breakeven','exit-swing','exit-time','exit-partial','exit-atr-smooth'],rng).slice(0,1)};
+    return {entries:['entry-market',...['entry-limit','entry-stop'].filter(()=>rng()<0.5)],
+      exits:['exit-atr','exit-swing',...['exit-pips','exit-pct','exit-trailing','exit-breakeven','exit-time','exit-partial','exit-atr-smooth'].filter(()=>rng()<0.5)]};
   }
   root.StratixMix={shuffle,indicators,orders};
 })(typeof window==='undefined'?globalThis:window);

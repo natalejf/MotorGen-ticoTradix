@@ -29,7 +29,7 @@ def test_catalog_and_defaults():
     assert len({x['category'] for x in FRED_CATALOG.values()}) == 14
     assert MACRO_INDICATORS == {}  # Retirados del motor; utilidades legacy conservadas.
     cfg = ExplorationConfigRequest()
-    assert (cfg.min_sharpe, cfg.max_drawdown, cfg.min_win_rate, cfg.min_dsr) == (1.2,15.,50.,.3)
+    assert (cfg.min_sharpe, cfg.max_drawdown, cfg.min_win_rate, cfg.min_dsr) == (.6,20.,35.,.5)
 
 
 def test_empty_portfolio_does_not_fabricate_equity():
@@ -88,7 +88,7 @@ def test_technical_exploration_and_averaging_smoke(monkeypatch):
     monkeypatch.setattr(data_manager,'load_data',lambda *args,**kwargs:bars.copy())
     engine=GeneticEngine()
     engine.start_exploration({'search_mode':'random','num_combinations':4,'population_size':4,
-                             'infinite_mode':False,'enabled_indicators':['RSI'],
+                             'infinite_mode':False,'enabled_indicators':['RSI','EMA'],
                              'validate_during_exploration':False})
     engine._thread.join(timeout=15)
     assert not engine.is_running

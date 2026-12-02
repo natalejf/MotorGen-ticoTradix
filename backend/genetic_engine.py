@@ -630,8 +630,8 @@ class GeneticEngine:
         enabled_entry_types: List[str],
         enabled_exit_modes: List[str],
         generation: int = 0,
-        min_indicators: int = 1,
-        max_indicators: int = 2,
+        min_indicators: int = 2,
+        max_indicators: int = 5,
         sizing_mode: Optional[str] = None,
         risk_per_trade_pct: Optional[float] = None,
         fixed_lot: Optional[float] = None,
@@ -646,11 +646,13 @@ class GeneticEngine:
         risk_rules = risk_rules or {}
 
         avail_inds = list(enabled_indicators) if enabled_indicators else ["EMA", "RSI", "MACD", "ATR"]
-        num_conds = rng.randint(min_indicators, max(min_indicators, min(4, max_indicators)))
+        upper=min(5,max_indicators,len(avail_inds))
+        lower=min(min_indicators,upper)
+        num_conds = rng.randint(lower, upper)
 
         if len(avail_inds) >= num_conds:
             chosen_buy = rng.sample(avail_inds, num_conds)
-            chosen_sell = rng.sample(avail_inds, num_conds)
+            chosen_sell = list(chosen_buy)
         else:
             chosen_buy = [rng.choice(avail_inds) for _ in range(num_conds)]
             chosen_sell = [rng.choice(avail_inds) for _ in range(num_conds)]
@@ -863,14 +865,14 @@ class GeneticEngine:
         if parent_a.buy_conditions and parent_b.buy_conditions and random.random() < 0.6:
             half_a = parent_a.buy_conditions[:max(1, len(parent_a.buy_conditions)//2)]
             half_b = parent_b.buy_conditions[:max(1, len(parent_b.buy_conditions)//2)]
-            child.buy_conditions = copy.deepcopy(half_a + half_b)[:4]
+            child.buy_conditions = copy.deepcopy(half_a + half_b)[:5]
         elif random.random() < 0.5:
             child.buy_conditions = copy.deepcopy(parent_b.buy_conditions)
 
         if parent_a.sell_conditions and parent_b.sell_conditions and random.random() < 0.6:
             half_a = parent_a.sell_conditions[:max(1, len(parent_a.sell_conditions)//2)]
             half_b = parent_b.sell_conditions[:max(1, len(parent_b.sell_conditions)//2)]
-            child.sell_conditions = copy.deepcopy(half_a + half_b)[:4]
+            child.sell_conditions = copy.deepcopy(half_a + half_b)[:5]
         elif random.random() < 0.5:
             child.sell_conditions = copy.deepcopy(parent_b.sell_conditions)
 
@@ -1310,13 +1312,13 @@ class GeneticEngine:
         pnl_arr: np.ndarray
     ) -> Tuple[bool, float]:
         """Apply classification filters; returns (passes, dsr)."""
-        min_win_rate = float(cfg.get("min_win_rate", 40.0))
-        min_trades = int(cfg.get("min_trades", 30))
+        min_win_rate = float(cfg.get("min_win_rate", 35.0))
+        min_trades = int(cfg.get("min_trades", 50))
         max_drawdown = float(cfg.get("max_drawdown", 20.0))
         min_net_profit_usd = float(cfg.get("min_net_profit_usd", 0.0))
-        min_sharpe = float(cfg.get("min_sharpe", 0.8))
+        min_sharpe = float(cfg.get("min_sharpe", 0.6))
         min_profit_factor = float(cfg.get("min_profit_factor", 1.2))
-        min_dsr = float(cfg.get("min_dsr", 0.3))
+        min_dsr = float(cfg.get("min_dsr", 0.5))
 
         sharpe_var = float(np.var(all_tested_sharpes)) if len(all_tested_sharpes) > 2 else 0.25
         dsr_val = validation_suite.calculate_dsr(
@@ -1482,8 +1484,8 @@ class GeneticEngine:
             cls_cfg = config
 
             # Multi-indicator parameters
-            min_inds = max(1, int(config.get("min_indicators_per_strategy", 1)))
-            max_inds = max(min_inds, min(4, int(config.get("max_indicators_per_strategy", 2))))
+            min_inds = max(2, min(5,int(config.get("min_indicators_per_strategy", 2))))
+            max_inds = max(min_inds, min(5, int(config.get("max_indicators_per_strategy", 5))))
 
             cfg_sizing = config.get("sizing_mode", "FIXED_RISK")
             cfg_risk_pct = float(config.get("risk_per_trade_pct", 1.0))
@@ -1857,6 +1859,18 @@ class GeneticEngine:
                         child = self.crossover(parent_a, parent_b, generation=gen + 1)
                         if random.random() < self.mutation_rate:
                             child = self.mutate(child, enabled_indicators, enabled_entry_types, enabled_exit_modes)
+                        # Crossing two short parents must still respect the requested rule count.
+                        for side in ('buy_conditions','sell_conditions'):
+                            conditions=getattr(child,side)
+                            if not conditions:
+                                continue
+                            unique={condition.indicator:condition for condition in conditions}
+                            conditions=list(unique.values())[:max_inds]
+                            available=[name for name in enabled_indicators if name not in unique]
+                            while len(conditions)<min_inds and available:
+                                name=random.choice(available);available.remove(name)
+                                conditions.append(self.create_random_condition([name],is_buy=side=='buy_conditions'))
+                            setattr(child,side,conditions)
                         isl_next.append(child)
 
                     next_islands.append(isl_next)

@@ -6,6 +6,12 @@ def normalize_config(config):
     value=dict(config)
     if any(str(name).upper().startswith('MACRO_') for name in value.get('enabled_indicators',[])):
         raise ValueError('Los indicadores FRED fueron retirados del motor. Selecciona indicadores técnicos.')
+    minimum=int(value.get('min_indicators_per_strategy',2))
+    maximum=int(value.get('max_indicators_per_strategy',5))
+    if not 2<=minimum<=maximum<=5:
+        raise ValueError('Elige entre 2 y 5 indicadores por algoritmo, con mínimo menor o igual al máximo.')
+    if 'enabled_indicators' in value and len(set(value['enabled_indicators']))<minimum:
+        raise ValueError('Marca suficientes indicadores para el mínimo elegido.')
     value.pop('use_macro',None);value.pop('macro_series',None)
     for field in ACCOUNT_LIMITS: value[field]=0.
     if value.get('prop_firm_filter',False):

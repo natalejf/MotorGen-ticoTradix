@@ -67,13 +67,13 @@ class ExplorationConfigRequest(BaseModel):
     indicator_ranges: Optional[Dict[str, Any]] = None
     # User-edited exit/risk sweep ranges {param: {from, step, to}}
     exit_ranges: Optional[Dict[str, Any]] = None
-    min_win_rate: float = 40.0
-    min_trades: int = 30
+    min_win_rate: float = 35.0
+    min_trades: int = 50
     max_drawdown: float = 20.0
     min_net_profit_usd: float = 0.0
-    min_sharpe: float = 0.8
+    min_sharpe: float = 0.6
     min_profit_factor: float = 1.2
-    min_dsr: float = 0.3
+    min_dsr: float = 0.5
     max_candidates: Optional[int] = None
 
     # Backtest modeling & costs
@@ -117,8 +117,8 @@ class ExplorationConfigRequest(BaseModel):
     close_before_weekend: bool = True
 
     # Multi-indicator synergy
-    min_indicators_per_strategy: int = 1
-    max_indicators_per_strategy: int = 2
+    min_indicators_per_strategy: int = Field(default=2,ge=2,le=5)
+    max_indicators_per_strategy: int = Field(default=5,ge=2,le=5)
 
     # Prop Firm Challenge Filter
     prop_firm_filter: bool = False
@@ -505,6 +505,7 @@ def run_batch_retest(req: BatchRetestRequest):
 
 
     results = []
+    errors = []
     for s_data in targets:
         try:
             r = validation_suite.run_full_retest(s_data)
@@ -517,8 +518,8 @@ def run_batch_retest(req: BatchRetestRequest):
                 rec.save(folder=rec.data.get("folder", "General"))
             except Exception:
                 pass
-        except Exception:
-            continue
+        except Exception as exc:
+            errors.append({'strategy_id':s_data.get('strategy',s_data).get('id'), 'error':str(exc)})
 
     # Save cache file
     try:
@@ -530,6 +531,8 @@ def run_batch_retest(req: BatchRetestRequest):
     return {
         "status": "success",
         "tested_count": len(results),
+        "failed_count": len(errors),
+        "errors": errors,
         "approved_count": len([r for r in results if r.get("approved_for_portfolio")]),
         "results": results
     }
@@ -537,21 +540,27 @@ def run_batch_retest(req: BatchRetestRequest):
 @app.get("/api/retest/results")
 def get_retest_results():
     """Returns the latest retest results from disk cache or strategy records."""
+    def current(rows):
+        return [r if r.get('validation_version')==2 else dict(r,approved_for_portfolio=False,
+            verdict='PENDIENTE',verdict_badge='Repetir retest con las reglas actuales',needs_retest=True) for r in rows]
     if RETEST_CACHE_FILE.exists():
         try:
-            return json.loads(RETEST_CACHE_FILE.read_text(encoding="utf-8"))
+            return current(json.loads(RETEST_CACHE_FILE.read_text(encoding="utf-8")))
         except Exception:
             pass
     res = []
     for s in StrategyRecord.list_all():
         if "retest" in s:
             res.append(s["retest"])
-    return res
+    return current(res)
 
 @app.post("/api/retest/send-to-portfolio")
 def send_retested_to_portfolio(req: Dict[str, Any]):
     """Receives approved strategy IDs and confirms them ready for the portfolio builder."""
     ids = req.get("strategy_ids", [])
+    approved={r['strategy_id'] for r in get_retest_results() if r.get('approved_for_portfolio') is True}
+    if any(key not in approved for key in ids):
+        raise HTTPException(400,'Solo se pueden enviar estrategias aprobadas por el retest actual.')
     raw_strats = StrategyRecord.list_all()
     selected = [s for s in raw_strats if s.get("strategy", s).get("id") in ids]
     return {
@@ -686,9 +695,9 @@ def get_candidates(
 
     # Filter by WF or Multiverse if requested
     if wf_only:
-        candidates = [c for c in candidates if c.get("validation", {}).get("walk_forward", {}).get("passed", False)]
+        candidates = [c for c in candidates if c.get("validation", {}).get("walk_forward", {}).get("passed") is True]
     if multiverse_only:
-        candidates = [c for c in candidates if c.get("validation", {}).get("multiverse", {}).get("passed", False)]
+        candidates = [c for c in candidates if c.get("validation", {}).get("multiverse", {}).get("passed") is True]
 
     return candidates
 

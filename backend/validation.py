@@ -158,13 +158,17 @@ class ValidationSuite:
             is_sh = max(is_res.metrics["sharpe_ratio"], 0.01)
             oos_sh = oos_res.metrics["sharpe_ratio"]
 
-            total_is_return += is_ret
-            total_oos_return += oos_ret
+            # IS and OOS have different lengths: compare return rates per bar.
+            # Raw returns would penalize a 25% OOS segment simply for being shorter.
+            is_rate=is_ret/len(train_df)
+            oos_rate=oos_ret/len(test_df)
+            total_is_return += is_rate
+            total_oos_return += oos_rate
             total_is_sharpe += is_sh
             total_oos_sharpe += oos_sh
 
             # Pass criteria per window (configurable TN defaults: WFE>=0.5, sharpe OOS>=0.5)
-            wfe_win = (oos_ret / max(is_ret, 0.1)) if is_ret > 0 else 0.0
+            wfe_win = oos_rate/is_rate if is_rate > 0 else 0.0
             window_passed = (wfe_win >= min_wfe) and (oos_sh >= min_sharpe_oos) and (oos_ret > 0)
 
             windows_results.append({
@@ -185,7 +189,7 @@ class ValidationSuite:
         if num_valid > 0:
             avg_is_ret = total_is_return / num_valid
             avg_oos_ret = total_oos_return / num_valid
-            wfe_return = (avg_oos_ret / max(avg_is_ret, 0.1)) if avg_is_ret > 0 else 0.0
+            wfe_return = avg_oos_ret/avg_is_ret if avg_is_ret > 0 else 0.0
             avg_is_sh = total_is_sharpe / num_valid
             avg_oos_sh = total_oos_sharpe / num_valid
             wfe_sharpe = (avg_oos_sh / avg_is_sh) if avg_is_sh > 0 else 0.0
@@ -220,13 +224,11 @@ class ValidationSuite:
 
         # TN approval: configurable thresholds (defaults WFE >= 0.5, pass >= 60%, sharpe OOS >= 0.5)
         is_passed = (overall_wfe >= min_wfe and pass_rate >= min_pass_rate and sharpe_oos_mean >= min_sharpe_oos)
-        if not is_passed:
-            # Legacy softer threshold as fallback signal (10% / 10 pts below the configured minimums)
-            is_passed = (overall_wfe >= min_wfe * 0.9 and pass_rate >= max(min_pass_rate - 10.0, 0.0))
 
         return {
             "passed": is_passed,
             "mode": mode,
+            "wfe_basis": "bar_normalized_return_and_sharpe",
             "overall_wfe": overall_wfe,
             "pass_rate_pct": pass_rate,
             "sharpe_oos_mean": sharpe_oos_mean,
@@ -895,10 +897,9 @@ class ValidationSuite:
             df = data_manager.load_data(strat.symbol, strat.timeframe, source=strat.data_source)
 
         # 1. Full backtest trades (avoid truncated 15-trade sample from candidate card)
-        trades = strategy_data.get("trades", [])
-        if not trades or len(trades) <= 15:
-            res = backtester.run_backtest(strat, df, initial_deposit=10000.0)
-            trades = res.trades
+        # Always retest the current specification/data; saved trades can be stale.
+        res = backtester.run_backtest(strat, df, initial_deposit=10000.0)
+        trades = res.trades
 
         # 2. Walk-Forward OOS (configurable via strategy_data)
         wf_mode = strategy_data.get("wf_mode", "validation")
@@ -951,7 +952,10 @@ class ValidationSuite:
         robustness_score = round(max(0.0, min(100.0, wf_score + mc_score + mv_score + pl_score)), 1)
 
         wf_pass_rate = wf_res.get("pass_rate_pct", 0.0)
-        if robustness_score >= 65.0 and wfe >= 0.50 and p95_dd <= 15.0 and wf_pass_rate >= 60.0:
+        layers_passed=all(layer.get('passed') is True for layer in (wf_res,mc_res,mv_res,plateau_res))
+        cost_passed=mc_res.get('cost_stress',{}).get('passed') is True
+        sufficient_trades=len(trades)>=30
+        if sufficient_trades and layers_passed and cost_passed and robustness_score >= 65.0 and wfe >= 0.50 and p95_dd <= 15.0 and wf_pass_rate >= 60.0:
             verdict = "ROBUSTO"
             verdict_badge = "✅ Robusto (Aprobado)"
             approved_for_portfolio = True
@@ -966,6 +970,7 @@ class ValidationSuite:
 
         return {
             "strategy_id": strat.id,
+            "validation_version": 2,
             "strategy_name": strat.name,
             "symbol": strat.symbol,
             "timeframe": strat.timeframe,
@@ -973,6 +978,11 @@ class ValidationSuite:
             "verdict": verdict,
             "verdict_badge": verdict_badge,
             "approved_for_portfolio": approved_for_portfolio,
+            "all_layers_passed": layers_passed,
+            "cost_stress_passed": cost_passed,
+            "sufficient_trades": sufficient_trades,
+            "tested_trades": len(trades),
+            "checked_at": pd.Timestamp.now(tz='UTC').isoformat(),
             "walk_forward": wf_res,
             "monte_carlo": mc_res,
             "multiverse": mv_res,

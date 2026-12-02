@@ -62,7 +62,7 @@ def test_first_candidate_is_published_before_batch_finishes(monkeypatch):
         return original(population,*args,**kwargs)
     monkeypatch.setattr(engine,'_evaluate_batch',batch)
     engine.start_exploration(dict(search_mode='random',infinite_mode=False,num_combinations=4,population_size=4,
-        enabled_indicators=['RSI'],enabled_entry_types=['MARKET'],enabled_exit_modes=['ATR_CLASSIC'],
+        enabled_indicators=['RSI','EMA'],enabled_entry_types=['MARKET'],enabled_exit_modes=['ATR_CLASSIC'],
         validate_during_exploration=False))
     try:
         assert second.wait(8)

@@ -417,10 +417,16 @@ function selectRandomIndicators() {
     state.enabledIndicators[key]=selected.has(key);
     const checkbox=document.getElementById(`ind-${key}`);if(checkbox)checkbox.checked=selected.has(key);
   });
-  document.getElementById('input-min-indicators').value='1';
-  document.getElementById('input-max-indicators').value='2';
+  document.getElementById('input-min-indicators').value='2';
+  document.getElementById('input-max-indicators').value=String(Math.min(5,selected.size));
   updateCombinationsCounter();
 }
+
+function applyBalancedClassification(){
+  const values={'input-min-wr':35,'input-min-trades':50,'input-max-dd':20,'input-min-profit':0,'input-min-sharpe':0.6,'input-min-pf':1.2,'input-min-dsr':0.5};
+  for(const [id,value] of Object.entries(values))document.getElementById(id).value=value;
+}
+window.applyBalancedClassification=applyBalancedClassification;
 
 function selectRandomOrders() {
   const selected=StratixMix.orders();
@@ -807,16 +813,16 @@ function buildExplorationConfig() {
     complexity_penalty: (document.getElementById('check-anti-bloat')?.checked ?? true) ? 0.03 : 0.0,
 
     // Classification criteria
-    min_win_rate: Number(document.getElementById('input-min-wr').value || 40.0),
-    min_trades: parseInt(document.getElementById('input-min-trades').value) || 30,
+    min_win_rate: Number(document.getElementById('input-min-wr').value || 35.0),
+    min_trades: parseInt(document.getElementById('input-min-trades').value) || 50,
     max_drawdown: Number(document.getElementById('input-max-dd').value || 20.0),
     min_net_profit_usd: parseFloat(document.getElementById('input-min-profit').value) || 0.0,
-    min_sharpe: Number(document.getElementById('input-min-sharpe').value || 0.8),
+    min_sharpe: Number(document.getElementById('input-min-sharpe').value || 0.6),
     min_profit_factor: parseFloat(document.getElementById('input-min-pf').value) || 1.2,
-    min_dsr: Number(document.getElementById('input-min-dsr').value || 0.30),
+    min_dsr: Number(document.getElementById('input-min-dsr').value || 0.50),
     max_candidates: maxCandRaw || maxCandResults || 0,
-    min_indicators_per_strategy: parseInt(document.getElementById('input-min-indicators')?.value) || 1,
-    max_indicators_per_strategy: parseInt(document.getElementById('input-max-indicators')?.value) || 2,
+    min_indicators_per_strategy: parseInt(document.getElementById('input-min-indicators')?.value) || 2,
+    max_indicators_per_strategy: parseInt(document.getElementById('input-max-indicators')?.value) || 5,
 
     // Backtest modeling, costs & parallelism
     modeling_mode: document.getElementById('select-modeling-mode')?.value || 'ohlc',
@@ -1043,10 +1049,10 @@ function renderCandidates() {
   let list = [...state.candidates];
 
   if (state.filterWfOnly) {
-    list = list.filter(c => c.validation?.walk_forward?.passed);
+    list = list.filter(c => c.validation?.walk_forward?.passed === true);
   }
   if (state.filterMultiverseOnly) {
-    list = list.filter(c => c.validation?.multiverse?.passed);
+    list = list.filter(c => c.validation?.multiverse?.passed === true);
   }
 
   // Sort candidates according to user selection
@@ -1078,7 +1084,7 @@ function renderCandidates() {
       <div class="col-span-full py-16 text-center text-[#71717a]">
         <div class="text-3xl mb-3">⚙️</div>
         <div class="text-sm font-medium text-white mb-1">Sin algoritmos aprobados todavía</div>
-        <div class="text-xs">El motor evalúa combinaciones continuas. Las que cumplan los filtros de Clasificación aparecerán aquí automáticamente.</div>
+        <div class="text-xs">${state.filterWfOnly||state.filterMultiverseOnly?'Ningún candidato supera los validadores seleccionados. Los pendientes y no evaluados quedan ocultos. En exploración solo se validan los Top N configurados.':'El motor evalúa combinaciones continuas. Las que cumplan Clasificación aparecerán aquí automáticamente.'}</div>
       </div>
     `;
     return;
@@ -3614,11 +3620,12 @@ async function runBatchRetest() {
       state.retestResults = data.results || [];
       if (progressBar) progressBar.style.width = '100%';
       if (progressCounter) progressCounter.textContent = '100%';
-      if (progressText) progressText.textContent = `✓ Retest completado: ${data.approved_count} de ${data.tested_count} estrategias aprobadas para portafolio.`;
+      if (progressText) progressText.textContent = `Retest: ${data.approved_count} de ${data.tested_count} aprobadas. ${data.failed_count||0} errores de evaluación.`;
+      if(data.errors?.length){const errorList=document.createElement('div');errorList.className='text-xs text-red-400 mt-2';errorList.textContent=data.errors.map(e=>`${e.strategy_id}: ${e.error}`).join(' · ');progressBox?.append(errorList);}
       updateRetestKpis();
       renderRetestCards();
       refreshSidebarBadges();
-      setTimeout(() => {
+      if(!data.errors?.length)setTimeout(() => {
         if (progressBox) progressBox.classList.add('hidden');
       }, 3500);
     } else {
