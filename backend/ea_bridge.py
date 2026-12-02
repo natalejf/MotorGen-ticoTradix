@@ -189,6 +189,10 @@ class EABroker:
     def orders_get(self): return [SimpleNamespace(**p) for p in self.rpc('orders_get')]
     def history_deals_get(self,position):
         return [SimpleNamespace(**p) for p in self.rpc('history',position=position)]
+    def daily_pnl(self,magic,start,session_start=0):
+        value=self.rpc('daily_pnl',magic=magic,start=start,session_start=int(session_start))
+        if not isinstance(value,(int,float)):raise RuntimeError('Actualiza el EA para verificar el presupuesto institucional.')
+        return float(value)
     def symbol_select(self,symbol,selected): return self.rpc('symbol_select',symbol=symbol)
     def symbol_info(self,symbol): return SimpleNamespace(**self.rpc('symbol_info',symbol=symbol))
     def symbol_info_tick(self,symbol): return SimpleNamespace(**self.rpc('tick',symbol=symbol))

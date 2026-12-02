@@ -23,12 +23,17 @@ from backend.perps.market_feed import MFPMarketFeed
 from backend.perps.mfp_api_connector import MFPApiConnector
 from backend.perps.models import CopierProgress
 from backend.perps.funded_rules_guardian import FundedRulesGuardian
-from backend.portfolio import StrategyRecord
+from backend.portfolio import StrategyRecord,Portfolio
 from backend.strategy import Strategy
+from backend.position_sizing import PositionSizing,resolve_sizing,weights_normalized,daily_envelope,trading_day
 
 
 class AssignmentRequest(BaseModel):
-    strategy_id: str
+    strategy_id: str = ''
+    source_type: Literal['strategy','portfolio']='strategy'
+    source_id: str = ''
+    symbol_map: dict[str,str] = Field(default_factory=dict)
+    position_sizing: PositionSizing | None = None
     connection_id: str
     symbol: str = Field(min_length=1,max_length=40)
     mode: Literal['observe','live'] = 'observe'
@@ -38,7 +43,7 @@ class AssignmentRequest(BaseModel):
     leverage: int = Field(default=2,ge=1,le=100)
 
 
-def mfp_compatibility(strategy):
+def mfp_compatibility(strategy,sizing=None,portfolio_risk=None):
     reasons=compatibility(strategy)
     if strategy.entry_order_type!='MARKET':
         reasons.append('Este adaptador MFP inicial requiere entrada MARKET; LIMIT/STOP necesitan reconciliación de pendientes.')
@@ -46,7 +51,7 @@ def mfp_compatibility(strategy):
         reasons.append('En MFP están habilitadas salidas ATR_CLASSIC, PIPS_FIXED y PCT_EXIT con SL/TP del servidor.')
     if strategy.modifier_trailing or strategy.modifier_breakeven:
         reasons.append('Trailing y breakeven requieren el adaptador de modificación de protecciones MFP.')
-    if strategy.sizing_mode not in ('FIXED_RISK','FIXED_CASH'):
+    if strategy.sizing_mode not in ('FIXED_RISK','FIXED_CASH') and portfolio_risk is None and (not sizing or sizing.mode=='ORIGINAL'):
         reasons.append('MFP usa riesgo monetario; los lotes MT5 y contratos NinjaTrader no son tamaños equivalentes.')
     if strategy.mtf_timeframe and TF_SECONDS.get(strategy.mtf_timeframe,0)<=TF_SECONDS.get(strategy.timeframe,0):
         reasons.append('La confirmación debe tener una temporalidad superior a la señal.')
@@ -77,7 +82,14 @@ class MFPAlgorithms:
         return dt.datetime.now(ZoneInfo('America/New_York')).date().isoformat()
 
     def listing(self):
-        return list(self.records.values())
+        result=[]
+        for record in self.records.values():
+            if record.get('parent_id'):continue
+            result.append(dict(record,legs=[self.records[key] for key in record['children']]) if record.get('children') else record)
+        return result
+
+    def portfolio_catalogue(self):
+        return [p for p in Portfolio.list_all()]
 
     def catalogue(self):
         from backend import copy_trading as store
@@ -118,28 +130,61 @@ class MFPAlgorithms:
         return cfg
 
     def create(self,req):
+        if req.position_sizing:req.position_sizing.for_platform('MFP')
+        if req.source_type!='portfolio':return self._create_strategy(req)
+        portfolio=Portfolio.load(req.source_id)
+        weights=weights_normalized(portfolio.weights)
+        if not portfolio.strategies or len(portfolio.strategies)>10 or len(weights)!=len(portfolio.strategies):
+            raise ValueError('Portafolio MFP: entre 1 y 10 algoritmos con pesos válidos.')
+        if not 0<portfolio.risk_budget<=5:raise ValueError('Presupuesto original del portafolio: mayor que cero y hasta 5%.')
+        specs=[Strategy.from_dict(item.get('strategy',item)) for item in portfolio.strategies]
+        targets=[req.symbol_map.get(s.symbol,'') for s in specs]
+        if any(not value.strip() for value in targets) or len(set(targets))!=len(targets):
+            raise ValueError('Mapea cada algoritmo a un mercado MFP distinto; no se mezclan posiciones netting.')
+        parent=req.model_dump()|dict(id=uuid.uuid4().hex,name=portfolio.name,children=[],strategy=specs[0].to_dict(),
+            symbol=targets[0],enabled=False,error='',position=None,journal={},analysis={},history=[],weight=1)
+        previous=dict(self.records)
         try:
-            saved=StrategyRecord.load(req.strategy_id).data
+            for strategy,target,weight in zip(specs,targets,weights):
+                child=self._create_strategy(req.model_copy(update={'source_type':'strategy','strategy_id':strategy.id,
+                    'symbol':target,'position_sizing':req.position_sizing or PositionSizing()}),strategy.to_dict(),persist=False,portfolio_risk=portfolio.risk_budget)
+                child.update(parent_id=parent['id'],weight=weight,portfolio_risk=portfolio.risk_budget)
+                parent['children'].append(child['id'])
+            self.records[parent['id']]=parent
+            self.save()
+            return parent
+        except Exception:
+            self.records=previous
+            raise
+
+    def _create_strategy(self,req,spec=None,persist=True,portfolio_risk=None):
+        if spec is not None:strategy=Strategy.from_dict(spec)
+        else:
+            strategy=self._load_strategy(req.strategy_id or req.source_id)
+        reasons=mfp_compatibility(strategy,req.position_sizing,portfolio_risk) if req.mode=='live' else []
+        if strategy.timeframe not in TF_SECONDS or any(name.startswith('MACRO_') for name in strategy.get_used_indicators()):
+            reasons.append('La observación MFP requiere temporalidad compatible y reglas sin indicadores macro.')
+        if reasons:raise ValueError(' · '.join(reasons))
+        record=req.model_dump() | {'id':uuid.uuid4().hex,'name':strategy.name,'strategy':strategy.to_dict(),
+            'enabled':False,'error':'','journal':{},'position':None,'last_bar':'','analysis':{},'history':[],'weight':1}
+        self.config(record)
+        self.records[record['id']]=record
+        if persist:self.save()
+        return record
+
+    def _load_strategy(self,key):
+        try:
+            saved=StrategyRecord.load(key).data
             strategy=Strategy.from_dict(saved.get('strategy',saved))
         except FileNotFoundError:
             from backend import copy_trading as store
             candidates=sorted(store.listing('deployment'),key=lambda r:r.get('created_at',0),reverse=True)
             spec=next((item['strategy'] for d in candidates if d.get('source_type')=='strategy'
-                for item in d.get('strategies',[]) if item.get('strategy',{}).get('id')==req.strategy_id),None)
+                for item in d.get('strategies',[]) if item.get('strategy',{}).get('id')==key),None)
             if spec is None:
                 raise ValueError('El algoritmo no está guardado ni tiene una especificación en sesiones anteriores.')
             strategy=Strategy.from_dict(spec)
-        reasons=mfp_compatibility(strategy) if req.mode=='live' else []
-        if strategy.timeframe not in TF_SECONDS or any(name.startswith('MACRO_') for name in strategy.get_used_indicators()):
-            reasons.append('La observación MFP requiere temporalidad compatible y reglas sin indicadores macro.')
-        if reasons:
-            raise ValueError(' · '.join(reasons))
-        record=req.model_dump() | {'id':uuid.uuid4().hex,'name':strategy.name,'strategy':strategy.to_dict(),
-            'enabled':False,'error':'','journal':{},'position':None,'last_bar':'','analysis':{},'history':[]}
-        self.config(record)  # Validate provider/connection exists, without transmitting credentials.
-        self.records[record['id']]=record
-        self.save()
-        return record
+        return strategy
 
     def resources(self,record):
         cfg=self.config(record)
@@ -155,6 +200,8 @@ class MFPAlgorithms:
 
     async def analyze(self,key):
         record=self.get(key)
+        if record.get('children'):
+            return {'legs':[await self.analyze(child) for child in record['children']]}
         cfg,feed,connector=self.resources(record)
         market=await connector.resolve_market(cfg)
         strategy=Strategy.from_dict(record['strategy'])
@@ -178,6 +225,19 @@ class MFPAlgorithms:
 
     async def toggle(self,key,enabled):
         record=self.get(key)
+        if record.get('children'):
+            try:
+                if enabled:
+                    identities=[]
+                    for key in record['children']:
+                        child=self.records[key];cfg,_,connector=self.resources(child)
+                        identities.append((await connector.resolve_market(cfg))['market_id'])
+                    if len(set(identities))!=len(identities):raise ValueError('Dos algoritmos resuelven al mismo mercado MFP; no se habilita el portafolio.')
+                for child in record['children']:await self.toggle(child,enabled)
+                record['enabled']=enabled;record['error']='';self.save();return record
+            except Exception:
+                for child in record['children']:self.records[child]['enabled']=False
+                record['enabled']=False;self.save();raise
         if not enabled:
             record['enabled']=False
             self.save()
@@ -194,15 +254,20 @@ class MFPAlgorithms:
             for other in self.records.values():
                 if other['id']==key or other['mode']!='live' or not (other['enabled'] or other['position'] or other['journal']):
                     continue
+                if record.get('parent_id') and (other.get('parent_id')==record['parent_id'] or other['id']==record['parent_id']):continue
                 if self.config(other).mfp_account_id==cfg.mfp_account_id:
                     raise ValueError('La cuenta está reservada a otro algoritmo MFP.')
             copier=self.service
             if copier.config.mode=='live' and copier.config.mfp_account_id==cfg.mfp_account_id:
                 raise ValueError('La cuenta está configurada en el copiador. Usa otra cuenta o retira ese vínculo antes de operar directamente.')
-            if await connector.get_open_prop_position(cfg):
+            external=await connector.get_open_prop_position(cfg)
+            if external and str(external.get('position_id') or external.get('id'))!=str((record.get('position') or {}).get('position_id')):
                 raise ValueError('La cuenta ya tiene una posición en este mercado; no se mezcla con el algoritmo.')
             record.setdefault('initial_equity',float(health['equity']))
             record.setdefault('peak_equity',float(health['equity']))
+            if record.get('position_sizing',{} ) and record['position_sizing']['mode']=='INSTITUTIONAL':
+                owner=self.records.get(record.get('parent_id'),record)
+                daily_envelope(owner.setdefault('sizing_day',{}),record['position_sizing'],float(health['equity']),record.get('weight',1),0)
             if record.get('baseline_day')!=self.trading_day():
                 record['baseline_equity']=float(health['equity'])
                 record['baseline_day']=self.trading_day()
@@ -221,6 +286,12 @@ class MFPAlgorithms:
             cfg,_,connector=self.resources(record)
             position=await connector.get_position(cfg,record['position']['position_id'])
             if position.get('status')=='closed':
+                if position.get('realized_pnl') is None or not position.get('closed_at'):
+                    raise RuntimeError('MFP no confirmó PnL/fecha del cierre; no se libera su presupuesto.')
+                closed_day=pd.Timestamp(position['closed_at']).tz_convert('America/New_York').date().isoformat()
+                realized=record.setdefault('daily_realized',{})
+                realized[closed_day]=realized.get(closed_day,0)+float(position['realized_pnl'])-abs(float(position.get('fees') or 0))-abs(float(position.get('funding') or 0))
+                record['daily_realized']=dict(sorted(realized.items())[-7:])
                 record['history'].insert(0,{'position_id':position['id'],'realized_pnl':position.get('realized_pnl'),
                     'fees':position.get('fees'),'funding':position.get('funding'),'closed_at':position.get('closed_at')})
                 record['history']=record['history'][:100]
@@ -305,18 +376,40 @@ class MFPAlgorithms:
         saved_risk=float(health['equity'])*strategy.risk_per_trade_pct/100 if strategy.sizing_mode=='FIXED_RISK' else strategy.fixed_cash_risk
         risk=min(record['risk_usd'],saved_risk*strategy.risk_multiplier)
         notional=min(record['max_notional_usd'],risk/stop*price)
+        sizing_plan=None
+        if record.get('position_sizing'):
+            policy=record['position_sizing'];weight=record.get('weight',1)
+            nav=remaining=None
+            if policy['mode']=='INSTITUTIONAL':
+                owner=self.records.get(record.get('parent_id'),record)
+                day,_=trading_day();pnl=record.get('daily_realized',{}).get(day,0)
+                if record['history'] and 'daily_realized' not in record:
+                    raise RuntimeError('Historial anterior sin presupuesto atribuido; verifica el PnL antes de usar modo institucional.')
+                nav,remaining=daily_envelope(owner.setdefault('sizing_day',{}),policy,equity,weight,pnl)
+            sizing_plan=resolve_sizing(policy,'MFP',record['strategy'],equity,weight,record.get('portfolio_risk'),remaining,nav)
+            daily_remaining=record['max_daily_loss_usd']-max(0,float(record['baseline_equity'])-equity)
+            sizing_plan['max_risk']=min(sizing_plan['max_risk'],daily_remaining*weight)
+            if sizing_plan['kind']=='risk':sizing_plan['amount']=min(sizing_plan['amount'],sizing_plan['max_risk'])
+            sizing_plan['max_notional']=record['max_notional_usd']*weight
+            record['sizing_evaluation']=sizing_plan
         client_id='stxa-'+uuid.uuid4().hex[:20]
         record['daily_entries']=record.get('daily_entries',0)+1
         record['journal']={'client_order_id':client_id,'bar':bar,'stage':'placing','at':time.time()}
         self.save()
-        result=await connector.open_prop_order(cfg,'buy' if analysis['buy'] else 'sell',notional,stop,
-            client_order_id=client_id,take_profit_distance=take)
+        kwargs={'client_order_id':client_id,'take_profit_distance':take}
+        if sizing_plan:kwargs['sizing_plan']=sizing_plan
+        result=await connector.open_prop_order(cfg,'buy' if analysis['buy'] else 'sell',notional,stop,**kwargs)
         record['position']=result
         record['journal']={}
         self.save()
 
     async def reconcile(self,key):
         record=self.get(key)
+        if record.get('children'):
+            await self.toggle(key,False)
+            for child in record['children']:
+                if self.records[child].get('journal'):await self.reconcile(child)
+            return record
         record['enabled']=False
         cfg,_,connector=self.resources(record)
         journal=record.get('journal') or {}
@@ -347,12 +440,19 @@ class MFPAlgorithms:
 
     async def tick(self):
         for record in list(self.records.values()):
+            if record.get('children'):continue
             if not record['enabled'] and not record.get('position'):
                 continue
             try:
                 await self.cycle(record)
             except Exception as exc:
                 record['enabled']=False
+                from backend.position_sizing import PreflightRejected
+                if isinstance(exc,PreflightRejected):record['journal']={}
+                if record.get('parent_id'):
+                    parent=self.records[record['parent_id']];parent['enabled']=False
+                    parent['error']='Entradas pausadas por error en '+record['name']
+                    for key in parent['children']:self.records[key]['enabled']=False
                 cfg=self.config(record)
                 record['error']=str(exc).replace(cfg.mfp_api_key,'[oculta]') if cfg.mfp_api_key else str(exc)
                 self.save()

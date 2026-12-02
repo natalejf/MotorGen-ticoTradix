@@ -1,5 +1,5 @@
 #property strict
-#property version "1.02"
+#property version "1.03"
 #property description "Stratix local connector - DEMO HEDGING only"
 input string StratixURL="http://127.0.0.1:8000";
 input string AccountID="";
@@ -76,6 +76,27 @@ string Execute(string method) {
    if(method=="terminal_info") return "{\"connected\":"+Bool((bool)TerminalInfoInteger(TERMINAL_CONNECTED))+
       ",\"trade_allowed\":"+Bool((bool)TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) && (bool)MQLInfoInteger(MQL_TRADE_ALLOWED))+"}";
    if(method=="positions_get") return Positions();
+   if(method=="daily_pnl") {
+      long offset=(long)(TimeCurrent()-TimeGMT());
+      datetime dayStart=(datetime)((long)Val("start")+offset);
+      if(!HistorySelect(0,TimeCurrent())) return "null";
+      double pnl=0;long magic=(long)Val("magic");
+      ulong owned[];
+      for(int i=0;i<HistoryDealsTotal();i++) {
+         ulong deal=HistoryDealGetTicket(i);
+         if(HistoryDealGetInteger(deal,DEAL_MAGIC)!=magic) continue;
+         int n=ArraySize(owned);ArrayResize(owned,n+1);owned[n]=(ulong)HistoryDealGetInteger(deal,DEAL_POSITION_ID);
+      }
+      for(int i=0;i<HistoryDealsTotal();i++) {
+         ulong deal=HistoryDealGetTicket(i);
+         if(HistoryDealGetInteger(deal,DEAL_TIME)<dayStart) continue;
+         ulong pos=(ulong)HistoryDealGetInteger(deal,DEAL_POSITION_ID);bool matched=false;
+         for(int j=0;j<ArraySize(owned);j++) if(pos==owned[j]){matched=true;break;}
+         if(!matched) continue;
+         pnl+=HistoryDealGetDouble(deal,DEAL_PROFIT)+HistoryDealGetDouble(deal,DEAL_COMMISSION)+HistoryDealGetDouble(deal,DEAL_SWAP)+HistoryDealGetDouble(deal,DEAL_FEE);
+      }
+      return Num(pnl);
+   }
    if(method=="orders_get") return Orders();
    if(method=="history") {
       if(!HistorySelectByPosition((ulong)Val("position"))) return "[]";
@@ -95,7 +116,9 @@ string Execute(string method) {
          ",\"volume_step\":"+Num(SymbolInfoDouble(symbol,SYMBOL_VOLUME_STEP))+",\"trade_stops_level\":"+Int(SymbolInfoInteger(symbol,SYMBOL_TRADE_STOPS_LEVEL))+
          ",\"trade_freeze_level\":"+Int(SymbolInfoInteger(symbol,SYMBOL_TRADE_FREEZE_LEVEL))+",\"filling_mode\":"+Int(SymbolInfoInteger(symbol,SYMBOL_FILLING_MODE))+
          ",\"trade_exemode\":"+Int(SymbolInfoInteger(symbol,SYMBOL_TRADE_EXEMODE))+
-         ",\"expiration_mode\":"+Int(SymbolInfoInteger(symbol,SYMBOL_EXPIRATION_MODE))+"}";
+         ",\"expiration_mode\":"+Int(SymbolInfoInteger(symbol,SYMBOL_EXPIRATION_MODE))+
+         ",\"trade_contract_size\":"+Num(SymbolInfoDouble(symbol,SYMBOL_TRADE_CONTRACT_SIZE))+
+         ",\"currency_profit\":"+Quote(SymbolInfoString(symbol,SYMBOL_CURRENCY_PROFIT))+"}";
    }
    if(method=="tick") {
       MqlTick tick; if(!SymbolInfoTick(symbol,tick)) return "{\"error\":\"Sin tick\"}";

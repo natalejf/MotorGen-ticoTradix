@@ -148,6 +148,19 @@
                 }
                 EngineLease l;if(!engineLeases.TryGetValue(sid,out l)||l.Account!=account||l.Symbol!=symbol)throw new Exception("La sesión no posee esta cuenta/instrumento");
                 if(method=="state"){EngineReply(id,EngineState(l));return;}
+                if(method=="daily_pnl") {
+                    DateTime start=new DateTime(1970,1,1,0,0,0,DateTimeKind.Utc).AddSeconds(long.Parse(v["start"]));
+                    double average=0,pnl=0;int held=0;
+                    DateTime sessionStart=new DateTime(1970,1,1,0,0,0,DateTimeKind.Utc).AddSeconds(long.Parse(v["session_start"]));
+                    foreach(var fill in acc.Executions.Cast<Execution>().Where(e=>e.Order!=null&&e.Instrument.FullName==l.Symbol&&e.Time.ToUniversalTime()>=sessionStart).OrderBy(e=>e.Time)) {
+                        int sign=(fill.Order.OrderAction==OrderAction.Buy||fill.Order.OrderAction==OrderAction.BuyToCover)?1:-1;
+                        int fillQuantity=fill.Quantity;bool today=fill.Time.ToUniversalTime()>=start;
+                        if(held==0||Math.Sign(held)==sign){average=(average*Math.Abs(held)+fill.Price*fillQuantity)/(Math.Abs(held)+fillQuantity);held+=sign*fillQuantity;}
+                        else {int closed=Math.Min(Math.Abs(held),fillQuantity);if(today)pnl+=(fill.Price-average)*Math.Sign(held)*closed*l.Instrument.MasterInstrument.PointValue;held+=sign*fillQuantity;if(held!=0&&Math.Sign(held)==sign)average=fill.Price;}
+                        if(today)pnl-=Math.Abs(fill.Commission);
+                    }
+                    EngineReply(id,N(pnl));return;
+                }
                 if(method=="release"){if(EnginePosition(l)!=null||EngineWorking(l.Entry)||EngineProtection(l).Length>0)throw new Exception("No se libera una sesión con posiciones/órdenes");engineLeases.Remove(sid);if(!engineLeases.Values.Any(x=>x.Account==account)&&!groupAccounts.Contains(account))ReserveAccounts(accountReservations.Keys.Where(x=>x!=account).ToArray());SaveEngineLeases();EngineReply(id,"{\"ok\":true}");return;}
                 if(method=="bars") {
                     int minutes=int.Parse(v["minutes"]),count=int.Parse(v["count"]);if(!new[]{30,60,240,1440}.Contains(minutes)||count<200||count>1000)throw new Exception("Histórico solicitado inválido");

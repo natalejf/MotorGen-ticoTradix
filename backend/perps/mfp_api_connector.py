@@ -297,82 +297,93 @@ class MFPApiConnector:
         stop_pts: float,
         client_order_id: str = "",
         take_profit_distance: Optional[float] = None,
+        sizing_plan: Optional[dict] = None,
     ) -> dict[str, Any]:
-        take_distance = stop_pts if take_profit_distance is None else take_profit_distance
-        if not math.isfinite(take_distance) or take_distance <= 0:
-            raise ValueError('Distancia TP inválida.')
-        if cfg.mode == "dry_run":
-            entry = self._sim_price
-            sl = round(entry - stop_pts if side == "buy" else entry + stop_pts, 1)
-            tp = round(entry + take_distance if side == "buy" else entry - take_distance, 1)
-            return {"ok": True, "ref": f"SIM-MFP-{side.upper()}", "entry": entry, "sl": sl, "tp": tp}
+        from backend.position_sizing import PreflightRejected
+        try:
+            take_distance = stop_pts if take_profit_distance is None else take_profit_distance
+            if not math.isfinite(take_distance) or take_distance <= 0:
+                raise ValueError('Distancia TP inválida.')
+            if cfg.mode == "dry_run":
+                entry = self._sim_price
+                sl = round(entry - stop_pts if side == "buy" else entry + stop_pts, 1)
+                tp = round(entry + take_distance if side == "buy" else entry - take_distance, 1)
+                return {"ok": True, "ref": f"SIM-MFP-{side.upper()}", "entry": entry, "sl": sl, "tp": tp}
 
-        if cfg.mode == "hybrid_mt5_live":
-            entry = self._sim_price
-            try:
-                if cfg.mfp_api_key.strip():
-                    market = await self.resolve_market(cfg)
-                    qpx = await self.get_live_quote_price(cfg, market)
-                    if qpx > 0:
-                        entry = round(qpx, 2)
-            except Exception:
-                pass
-            sl = round(entry - stop_pts if side == "buy" else entry + stop_pts, 1)
-            tp = round(entry + stop_pts if side == "buy" else entry - stop_pts, 1)
-            return {"ok": True, "ref": f"HYBRID-MFP-{side.upper()}", "entry": entry, "sl": sl, "tp": tp}
+            if cfg.mode == "hybrid_mt5_live":
+                entry = self._sim_price
+                try:
+                    if cfg.mfp_api_key.strip():
+                        market = await self.resolve_market(cfg)
+                        qpx = await self.get_live_quote_price(cfg, market)
+                        if qpx > 0:
+                            entry = round(qpx, 2)
+                except Exception:
+                    pass
+                sl = round(entry - stop_pts if side == "buy" else entry + stop_pts, 1)
+                tp = round(entry + stop_pts if side == "buy" else entry - stop_pts, 1)
+                return {"ok": True, "ref": f"HYBRID-MFP-{side.upper()}", "entry": entry, "sl": sl, "tp": tp}
 
-        market = await self.resolve_market(cfg)
-        accounts = self._cached_accounts or await self.list_accounts(cfg)
-        acc_id = self._pick_account_id(cfg, accounts)
-        if not acc_id:
-            raise RuntimeError("No hay cuenta activa seleccionada en MyFundedPerps API.")
+            market = await self.resolve_market(cfg)
+            accounts = self._cached_accounts or await self.list_accounts(cfg)
+            acc_id = self._pick_account_id(cfg, accounts)
+            if not acc_id:
+                raise RuntimeError("No hay cuenta activa seleccionada en MyFundedPerps API.")
 
-        entry = await self.get_live_quote_price(cfg, market)
-        if entry <= 0:
-            raise RuntimeError(f"No se pudo obtener cotización en vivo para {market['market_id']}.")
+            entry = await self.get_live_quote_price(cfg, market)
+            if entry <= 0:
+                raise RuntimeError(f"No se pudo obtener cotización en vivo para {market['market_id']}.")
 
-        if market.get('trading_enabled') is False or market.get('reduce_only'):
-            raise RuntimeError('El mercado MFP no permite nuevas posiciones.')
-        if any(market.get(k) is None for k in ('size_step', 'min_size', 'min_notional', 'max_leverage', 'tick_size')):
-            raise RuntimeError('Metadatos de mercado MFP incompletos; no se inventan límites.')
-        step = Decimal(str(market['size_step']))
-        min_sz = float(market['min_size'])
-        contract = float(market.get('contract_size') or 1)
-        raw_qty = Decimal(str(notional_usd / (entry * contract)))
-        if step <= 0:
-            raise RuntimeError('Paso de tamaño MFP inválido.')
-        qty = float((raw_qty / step).to_integral_value(rounding=ROUND_FLOOR) * step)
-        if qty < min_sz:
-            raise RuntimeError("El tamaño calculado está por debajo del mínimo MFP; no se aumenta el riesgo automáticamente.")
-        if qty * entry * contract < float(market['min_notional']):
-            raise RuntimeError('El importe MFP calculado no alcanza el mínimo oficial.')
+            if market.get('trading_enabled') is False or market.get('reduce_only'):
+                raise RuntimeError('El mercado MFP no permite nuevas posiciones.')
+            if any(market.get(k) is None for k in ('size_step', 'min_size', 'min_notional', 'max_leverage', 'tick_size')):
+                raise RuntimeError('Metadatos de mercado MFP incompletos; no se inventan límites.')
+            step = Decimal(str(market['size_step']))
+            min_sz = float(market['min_size'])
+            contract = float(market.get('contract_size') or 1)
+            raw_qty = Decimal(str(notional_usd / (entry * contract)))
+            if step <= 0:
+                raise RuntimeError('Paso de tamaño MFP inválido.')
+            qty = float((raw_qty / step).to_integral_value(rounding=ROUND_FLOOR) * step)
+            if not sizing_plan and qty < min_sz:
+                raise RuntimeError("El tamaño calculado está por debajo del mínimo MFP; no se aumenta el riesgo automáticamente.")
+            if not sizing_plan and qty * entry * contract < float(market['min_notional']):
+                raise RuntimeError('El importe MFP calculado no alcanza el mínimo oficial.')
 
-        max_lev = int(market.get("max_leverage") or cfg.prop_max_leverage)
-        lev = min(cfg.prop_max_leverage, max_lev)
-        tick = Decimal(str(market['tick_size']))
-        if tick <= 0:
-            raise RuntimeError('Tick de precio MFP inválido.')
-        sl = float((Decimal(str(entry - stop_pts if side == 'buy' else entry + stop_pts)) / tick).to_integral_value(rounding=ROUND_FLOOR) * tick)
-        tp = float((Decimal(str(entry + take_distance if side == 'buy' else entry - take_distance)) / tick).to_integral_value(rounding=ROUND_FLOOR) * tick)
-        if sl <= 0 or tp <= 0:
-            raise RuntimeError('Los niveles SL/TP MFP deben ser positivos.')
+            max_lev = int(market.get("max_leverage") or cfg.prop_max_leverage)
+            lev = min(cfg.prop_max_leverage, max_lev)
+            tick = Decimal(str(market['tick_size']))
+            if tick <= 0:
+                raise RuntimeError('Tick de precio MFP inválido.')
+            sl = float((Decimal(str(entry - stop_pts if side == 'buy' else entry + stop_pts)) / tick).to_integral_value(rounding=ROUND_FLOOR) * tick)
+            tp = float((Decimal(str(entry + take_distance if side == 'buy' else entry - take_distance)) / tick).to_integral_value(rounding=ROUND_FLOOR) * tick)
+            if sl <= 0 or tp <= 0:
+                raise RuntimeError('Los niveles SL/TP MFP deben ser positivos.')
+            if sizing_plan:
+                from backend.position_sizing import quantity
+                qty=quantity(sizing_plan,abs(entry-sl)*contract,entry*contract,float(step),min_sz,
+                    sizing_plan['max_notional']/(entry*contract))
+                if qty*entry*contract<float(market['min_notional']):
+                    raise RuntimeError('El importe calculado no alcanza el mínimo oficial MFP.')
 
-        client_oid = client_order_id or f"cp-{uuid.uuid4().hex[:12]}"
-        payload = {
-            "account_id": acc_id,
-            "market_id": str(market["market_id"]),
-            "type": "market",
-            "side": side,
-            "size": qty,
-            "leverage": lev,
-            "margin_mode": "cross",
-            "expected_price": entry,
-            "take_profit_price": tp,
-            "stop_loss_price": sl,
-            "client_order_id": client_oid,
-        }
+            client_oid = client_order_id or f"cp-{uuid.uuid4().hex[:12]}"
+            payload = {
+                "account_id": acc_id,
+                "market_id": str(market["market_id"]),
+                "type": "market",
+                "side": side,
+                "size": qty,
+                "leverage": lev,
+                "margin_mode": "cross",
+                "expected_price": entry,
+                "take_profit_price": tp,
+                "stop_loss_price": sl,
+                "client_order_id": client_oid,
+            }
 
-        base = self._base_url(cfg.mfp_api_key)
+            base = self._base_url(cfg.mfp_api_key)
+        except Exception as exc:
+            raise PreflightRejected(str(exc)) from None
         res = await self._request("POST", f"{base}/orders", api_key=cfg.mfp_api_key, json_body=payload, idempotency=client_oid)
         odata = res.get("data") if isinstance(res.get("data"), dict) else res
         oid = str(odata.get("id") or "")
@@ -387,7 +398,9 @@ class MFPApiConnector:
                 if position is None:
                     raise RuntimeError("MFP: fill confirmado sin posición visible; reconciliar.")
                 return {"ok": True, "ref": oid, "entry": fill_px, "sl": sl, "tp": tp,
-                        "position_id": position["position_id"], "size": position["size"], "contract_size": contract}
+                        "position_id": position["position_id"], "size": position["size"], "contract_size": contract,
+                        "leverage":lev,"notional_usd":position['size']*fill_px*contract,
+                        "risk_usd":position['size']*abs(fill_px-sl)*contract}
             if odata.get("status") in ("rejected", "canceled", "cancelled"):
                 raise RuntimeError("MFP rechazó/canceló la orden.")
             await asyncio.sleep(0.5)

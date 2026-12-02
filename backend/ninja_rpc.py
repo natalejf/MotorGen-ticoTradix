@@ -30,6 +30,20 @@ def poll(key,instance):
 
 class NinjaBroker(EABroker):
     platform='NT8'
+    def daily_pnl(self,magic,start,session_start=0):
+        record=store.get('deployment',self.parent)
+        snapshot=store.get('ninja_snapshot',self.connection)
+        key=self.session+':institutional'
+        try:seen=store.get('institutional_instance',key)
+        except KeyError:seen={}
+        from backend.position_sizing import trading_day
+        day,_=trading_day()
+        if seen.get('day')==day and seen.get('instance')!=snapshot['instance']:
+            raise RuntimeError('Reinicio NT8: verificar historial institucional antes de operar; presupuesto bloqueado hasta el próximo día.')
+        value=self.rpc('daily_pnl',start=start,session_start=int(record['created_at']))
+        if not isinstance(value,(float,int)):raise RuntimeError('Actualiza el AddOn para verificar el presupuesto institucional.')
+        store.put('institutional_instance',key,dict(day=day,instance=snapshot['instance']))
+        return float(value)
     def __init__(self,connection,account_name,session,symbol,magic,parent=None):
         self.connection=connection;self.account_name=account_name;self.session=session;self.symbol=symbol;self.magic=magic
         self.parent=parent or session

@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
+from backend.position_sizing import PositionSizing
 
 ROOT = Path(__file__).resolve().parents[1]
 DB_PATH = ROOT / 'data' / 'copy_trading.sqlite3'
@@ -139,6 +140,7 @@ class AccountRequest(BaseModel):
 
 
 class DeploymentRequest(BaseModel):
+    position_sizing: PositionSizing | None = None
     name: str = Field(min_length=1, max_length=100)
     account_id: str
     source_type: str = Field(pattern='^(strategy|portfolio|account)$')
@@ -189,6 +191,7 @@ class MasterRequest(BaseModel):
 
 
 class ExecutionRequest(BaseModel):
+    position_sizing: PositionSizing | None = None
     source_type: str = Field(default='strategy',pattern='^(strategy|portfolio)$')
     source_id: str = Field(pattern=r'^[A-Za-z0-9_-]{1,100}$')
     account_id: str
@@ -411,6 +414,8 @@ def install_copy_routes(app):
             raise HTTPException(404, 'Guarda primero la estrategia o el portafolio')
         if req.source_type != 'account' and not strategies:
             raise HTTPException(400, 'Sin estrategias')
+        if req.position_sizing and (len(strategies)!=len(weights) or any(w<=0 for w in weights)):
+            raise HTTPException(422,'Cada algoritmo requiere un peso positivo.')
         if any(not math.isfinite(float(w)) or w < 0 for w in weights) or (weights and sum(weights) <= 0):
             raise HTTPException(400, 'Pesos inválidos')
         snapshots = []
@@ -440,6 +445,9 @@ def install_copy_routes(app):
 
     @app.post('/api/execution/start')
     def execute(req: ExecutionRequest):
+        if req.position_sizing:
+            try:req.position_sizing.for_platform('MT5')
+            except ValueError as error:raise HTTPException(422,str(error))
         account=required('account',req.account_id)
         occupied=[d for d in listing('deployment') if d['account_id']==req.account_id and d['state']!='STOPPED']
         if occupied:
@@ -483,8 +491,32 @@ def install_copy_routes(app):
         record=deployment(config)
         reset_execution_view(record)
         record.update(state='ACTIVE',origin_type=req.source_type,uses_source_risk=True,initial_equity=snapshot.get('equity'))
+        if req.position_sizing:
+            try:req.position_sizing.for_platform('MT5')
+            except ValueError as error:raise HTTPException(422,str(error))
+            record['position_sizing']=req.position_sizing.model_dump()
+            record['portfolio_risk']=risk if req.source_type=='portfolio' else None
+            record['uses_source_risk']=False
+            if req.position_sizing.mode=='INSTITUTIONAL':record['max_daily_loss_pct']=req.position_sizing.daily_loss_percent
+            if req.position_sizing.mode=='INSTITUTIONAL':
+                from backend.position_sizing import daily_envelope
+                state={};daily_envelope(state,record['position_sizing'],float(snapshot['equity']),1,0)
+                put('sizing_day',record['id'],state)
         put('deployment',record['id'],record)
         log(req.account_id,record['id'],f'INICIO · {name} · configuración del {"algoritmo" if req.source_type=="strategy" else "portafolio"}')
+        return record
+
+    @app.patch('/api/execution/sessions/{key}/sizing')
+    def change_execution_sizing(key:str,req:PositionSizing):
+        record=required('deployment',key)
+        if record['state']!='PAUSED':raise HTTPException(409,'Pausa las entradas antes de cambiar el tamaño.')
+        try:req.for_platform(record.get('platform','MT5'))
+        except ValueError as error:raise HTTPException(422,str(error))
+        record['position_sizing']=req.model_dump();record['uses_source_risk']=False
+        record.setdefault('portfolio_risk',record['risk_percent'] if record.get('origin_type',record['source_type'])=='portfolio' else None)
+        if req.mode=='INSTITUTIONAL':record['max_daily_loss_pct']=req.daily_loss_percent
+        put('deployment',key,record)
+        log(record['account_id'],key,'Tamaño actualizado para próximas entradas; posiciones abiertas sin cambios.')
         return record
 
     @app.get('/api/execution/sessions')
@@ -502,6 +534,7 @@ def install_copy_routes(app):
             with connect() as db:
                 events=[dict(r) for r in db.execute('SELECT created,message FROM events WHERE deployment=? ORDER BY seq DESC LIMIT 200',(record['id'],))]
             item=dict(record,events=events)
+            item['sizing_evaluations']=[v for v in listing('sizing_evaluation') if v.get('deployment')==record['id']]
             item['evaluations']=[v for v in listing('evaluation') if v.get('deployment')==record['id']]
             try:view=get('execution_view',record['id'])
             except KeyError:view={}

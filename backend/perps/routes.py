@@ -10,6 +10,7 @@ from backend.perps.safe_service import SafeCopierService
 from backend.perps.roadmap_engine import compute_full_roadmap
 from backend.perps.connections import ConnectionInput
 from backend.perps.algorithms import AssignmentRequest
+from backend.position_sizing import PositionSizing
 
 
 class Execute(BaseModel):
@@ -75,7 +76,7 @@ def install_perps_routes(app, state_path=None):
     async def algorithms(request: Request):
         await control(request)
         manager=get_service().algorithms
-        return {'assignments':manager.listing(),'strategies':manager.catalogue(),
+        return {'assignments':manager.listing(),'strategies':manager.catalogue(),'portfolios':manager.portfolio_catalogue(),
                 'connections':[r for r in get_service().connection_store.listing() if r['provider']=='mfp']}
 
     @router.post('/algorithms')
@@ -95,6 +96,25 @@ def install_perps_routes(app, state_path=None):
     @router.post('/algorithms/{key}/reconcile')
     async def reconcile_algorithm(request: Request,key: str):
         return await invoke(request,lambda svc:svc.algorithms.reconcile(key))
+
+    @router.post('/algorithms/{key}/sizing')
+    async def change_algorithm_sizing(request:Request,key:str,req:PositionSizing):
+        async def action(svc):
+            req.for_platform('MFP')
+            record=svc.algorithms.get(key)
+            records=[record]+[svc.algorithms.get(child) for child in record.get('children',[])]
+            if any(r['enabled'] or r.get('position') or r.get('journal') for r in records):
+                raise ValueError('Pausa las entradas y resuelve las posiciones/órdenes antes de cambiar el tamaño MFP.')
+            for r in records:
+                if not r.get('children') and r['mode']=='live':
+                    from backend.perps.algorithms import mfp_compatibility
+                    from backend.strategy import Strategy
+                    reasons=mfp_compatibility(Strategy.from_dict(r['strategy']),req,r.get('portfolio_risk'))
+                    if reasons:raise ValueError(' · '.join(reasons))
+            for r in records:r['position_sizing']=req.model_dump()
+            svc.algorithms.save()
+            return record
+        return await invoke(request,action)
 
     @router.post('/connections')
     async def create_connection(request: Request, req: ConnectionInput):

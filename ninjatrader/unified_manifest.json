@@ -1,13 +1,13 @@
-﻿{
-    "unified_addon":  "C:\\Users\\yo\\OneDrive\\Escritorio\\Motor Genetico TradingNote\\ninjatrader\\StratixConnector.cs",
-    "modules":  [
-                    "StratixSuiteMenu",
-                    "StratixCandleService",
-                    "RocketPassService"
-                ],
-    "sha256":  "9aafa12cf59099dc8e8769b33ba94a4ef966f8e601731f0eb66b6e59c69b734e",
-    "compile_status":  "PENDING",
-    "native_compile_status":  "COMPILECHECK_OK_NT8_REFERENCES_RUNTIME_PENDING",
-    "compile_checked_at":  "2026-11-24T15:42:33.7655321Z",
-    "integrated_sha256":  "865fff68c87927dccd7ae7e4c8a7069f21f04ae7e85fd0aef94cac6aaf054459"
+{
+  "unified_addon": "C:\\Users\\yo\\OneDrive\\Escritorio\\Motor Genetico TradingNote\\ninjatrader\\StratixConnector.cs",
+  "modules": [
+    "StratixSuiteMenu",
+    "StratixCandleService",
+    "RocketPassService"
+  ],
+  "sha256": "16b368d7ed8c9696421e4cef5caff7a22ba718842a1c08092914298206385939",
+  "compile_status": "PENDING",
+  "native_compile_status": "COMPILECHECK_OK_NT8_REFERENCES_RUNTIME_PENDING",
+  "compile_checked_at": "2026-12-02T02:30:48.7541486Z",
+  "integrated_sha256": "16b368d7ed8c9696421e4cef5caff7a22ba718842a1c08092914298206385939"
 }

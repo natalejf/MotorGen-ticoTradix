@@ -12,6 +12,7 @@ from backend.mt5_worker import MT5Worker
 from backend.ninja_rpc import NinjaBroker
 from backend.portfolio import StrategyRecord,Portfolio
 from backend.strategy import Strategy
+from backend.position_sizing import PositionSizing
 
 workers={}
 worker_lock=threading.Lock()
@@ -19,6 +20,7 @@ assignment_lock=threading.Lock()
 
 
 class StartRequest(BaseModel):
+    position_sizing: PositionSizing | None = None
     connection: str
     account: str
     source_id: str=Field(pattern=r'^[A-Za-z0-9_-]{1,100}$')
@@ -95,7 +97,7 @@ class NinjaWorker(MT5Worker):
             return
         for index,(item,broker) in enumerate(zip(record['strategies'],self.brokers)):
             self.mt5=broker
-            sub=dict(record,risk_percent=record['risk_percent']*item['weight'])
+            sub=dict(record,risk_percent=record['risk_percent']*item['weight']) if not record.get('position_sizing') else dict(record)
             if record['source_type']=='account':
                 sub.update(magic=record['magic']+index,copy_source_symbol=item['strategy']['symbol'])
                 leg=runtime.setdefault('copy_legs',{}).setdefault(str(index),dict(positions={},baseline_master=None))
@@ -108,7 +110,7 @@ class NinjaWorker(MT5Worker):
                 finally:store.put('runtime',record['id'],runtime)
                 continue
             # Weights allocate cash risk, never fractions of futures contracts.
-            try:self.algorithm(sub,runtime,dict(item,weight=1),index,store.get('deployment',self.session)['state']=='ACTIVE' and self.risk_allowed(record,info))
+            try:self.algorithm(sub,runtime,item if record.get('position_sizing') else dict(item,weight=1),index,store.get('deployment',self.session)['state']=='ACTIVE' and self.risk_allowed(record,info))
             except Exception as error:
                 if len(self.brokers)==1:raise
                 if time.time()-runtime.setdefault('leg_errors',{}).get(str(index),0)>60:
@@ -150,7 +152,7 @@ def install_routes(app):
             account_id='nt_'+hashlib.sha256((req.connection+':'+req.account).encode()).hexdigest()[:24]
             for occupied in store.listing('deployment'):
                 if occupied['account_id']==account_id and occupied['state']!='STOPPED':
-                    if store.same_execution_source(occupied,req.source_type,req.source_id):return occupied
+                    if store.same_execution_source(occupied,req.source_type,req.source_id):return dict(occupied,reused_session=True)
                     raise HTTPException(409,'Detén la asignación anterior de esta cuenta')
             if row.get('enabled') and row.get('status')=='EN PROCESO':
                 raise HTTPException(409,'La cuenta está reservada a PropPass')
@@ -172,8 +174,15 @@ def install_routes(app):
             for strategy in strategies:
                 reasons.extend(store.compatibility(strategy))
                 if any(i.startswith('MACRO_') for i in strategy.get_used_indicators()):reasons.append('Indicadores macro no habilitados en NT8')
-                if strategy.exit_mode=='PARTIAL_TP' and (int(req.contracts*strategy.partial_pct/100)<1 or int(req.contracts*strategy.partial_pct/100)>=req.contracts):reasons.append('El cierre parcial requiere contratos enteros para ambas partes')
+                fixed_contracts=req.contracts if not req.position_sizing else (req.position_sizing.value if req.position_sizing.mode=='FIXED_CONTRACTS' else None)
+                if strategy.exit_mode=='PARTIAL_TP' and fixed_contracts is not None and (int(fixed_contracts*strategy.partial_pct/100)<1 or int(fixed_contracts*strategy.partial_pct/100)>=fixed_contracts):reasons.append('El cierre parcial requiere contratos enteros para ambas partes')
             if reasons:raise HTTPException(422,'; '.join(reasons).replace('MT5','NT8'))
+            if req.position_sizing:
+                try:
+                    req.position_sizing.for_platform('NT8')
+                    if req.position_sizing.mode=='ORIGINAL' and req.source_type=='strategy' and strategies[0].sizing_mode not in ('FIXED_RISK','FIXED_CASH'):
+                        raise ValueError('Los lotes del algoritmo no son contratos NT8; elige contratos o riesgo explícito.')
+                except ValueError as error:raise HTTPException(422,str(error))
             mapping=store.validate_symbol_map(req.symbol_map)
             if set(mapping)!={s.symbol for s in strategies}:raise HTTPException(422,'Mapea todos los símbolos a contratos exactos de NinjaTrader')
             if len({mapping[s.symbol] for s in strategies})!=len(strategies):raise HTTPException(422,'NT8 netting: cada algoritmo del portafolio debe usar un contrato distinto')
@@ -188,6 +197,13 @@ def install_routes(app):
                 account_name=req.account,ui_account_id='nt:'+req.connection+':'+req.account,contracts=req.contracts,
                 state='ACTIVE',origin_type=req.source_type,uses_source_risk=False,initial_equity=row['balance']+row.get('unrealized',0),
                 strategies=[dict(strategy=s.to_dict(),weight=w) for s,w in zip(strategies,weights)],magic=100000000+int(key[:7],16),created_at=time.time())
+            if req.position_sizing:
+                record.update(position_sizing=req.position_sizing.model_dump(),portfolio_risk=risk if req.source_type=='portfolio' else None,max_lot=100)
+                if req.position_sizing.mode=='INSTITUTIONAL':record['max_daily_loss_pct']=req.position_sizing.daily_loss_percent
+                if req.position_sizing.mode=='INSTITUTIONAL':
+                    from backend.position_sizing import daily_envelope
+                    state={};daily_envelope(state,record['position_sizing'],record['initial_equity'],1,0)
+                    store.put('sizing_day',key,state)
             if req.source_type=='strategy' and saved.get('execution_profile')=='stx_nt8_audit_v1' and req.contracts<2:
                 raise HTTPException(422,'El diagnóstico necesita 2 contratos para probar el cierre parcial')
             store.put('deployment',key,record);store.reset_execution_view(record)
@@ -197,6 +213,7 @@ def install_routes(app):
                 store.put('deployment',key,record)
                 store.put('diagnostic',key,dict(index=0,phase='OPEN',results=[]))
             store.put('ninja_symbol_map',req.connection+':'+req.account,dict(connection=req.connection,account=req.account,symbol_map=mapping))
-            store.log(account_id,key,f'INICIO · {name} · NT8 {req.account} · {req.contracts} contrato(s) por instrumento · riesgo máximo total {record["risk_percent"]}%')
+            size_label=f'{req.position_sizing.mode} · valor {req.position_sizing.value}' if req.position_sizing else f'{req.contracts} contrato(s) por instrumento'
+            store.log(account_id,key,f'INICIO · {name} · NT8 {req.account} · {size_label}')
             ensure_workers(req.connection)
             return record

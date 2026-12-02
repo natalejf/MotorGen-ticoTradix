@@ -1,5 +1,9 @@
 # Copiador Perps/MT5 en Stratix
 
+La asignación directa admite ahora algoritmos y portafolios, con tamaño por cuenta
+y presupuesto institucional. Consulta [Tamaños por cuenta](reports/TAMANOS_POR_CUENTA.md)
+para modos, pesos, restricciones y conectores actualizados.
+
 El menú **Perps → Copiador Perps/MT5** integra el roadmap del copiador original, su simulador y la cobertura inversa MFP → MT5. Usa los componentes visuales compartidos con PropPass/RocketPass. Binance no está incluido.
 
 ## Arranque y configuración

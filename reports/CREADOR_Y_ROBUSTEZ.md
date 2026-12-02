@@ -2,6 +2,10 @@
 
 ## Dimensionamiento por destino
 
+La configuración por cuenta se amplió después de esta revisión: ver
+[Tamaños por cuenta](TAMANOS_POR_CUENTA.md) para el selector actual y el modo
+institucional de algoritmos y portafolios.
+
 La regla común es presupuesto monetario de riesgo dividido por pérdida por unidad
 hasta el stop. Las unidades dependen del destino:
 

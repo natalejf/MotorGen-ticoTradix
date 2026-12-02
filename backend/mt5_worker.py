@@ -190,6 +190,7 @@ class MT5Worker:
             offset=sign*(price-reference)
             if (entry_order_type=='LIMIT' and offset>=-distance) or (entry_order_type=='STOP' and offset<=distance):
                 raise RuntimeError('El precio pendiente no cumple la distancia mínima del bróker')
+        sl,tp=round(float(sl),info.digits),round(float(tp),info.digits)
         if not all(math.isfinite(v) and v > 0 for v in (price, sl, tp)):
             raise RuntimeError('SL/TP inválidos; no se abrirá una posición sin protección')
         stop_distance = info.trade_stops_level*info.point
@@ -230,7 +231,40 @@ class MT5Worker:
                 if not source_equity or source_equity<=0:
                     raise RuntimeError('Equity master no disponible para sizing proporcional')
                 requested=source_volume*equity/source_equity
-        volume = floor_volume(min(requested, deployment['max_lot']), info)
+        if deployment.get('position_sizing') and source_volume is None:
+            from backend.position_sizing import resolve_sizing,quantity,daily_envelope,trading_day
+            policy=deployment['position_sizing'];platform=getattr(self.mt5,'platform','MT5')
+            if platform!='NT8':platform='MT5'
+            spec=deployment.get('sizing_strategy') or {}
+            remaining=nav=None
+            if policy['mode']=='INSTITUTIONAL':
+                _,start=trading_day()
+                if hasattr(self.mt5,'daily_pnl'):
+                    pnl=self.mt5.daily_pnl(deployment['magic'],start,deployment.get('created_at',start))
+                else:
+                    deals=self.mt5.history_deals_get(datetime.fromtimestamp(min(start,deployment.get('created_at',start)),timezone.utc),datetime.now(timezone.utc))
+                    if deals is None:raise RuntimeError('No se pudo verificar el historial diario institucional.')
+                    owned={d.position_id for d in deals if d.magic==deployment['magic']}
+                    pnl=sum(d.profit+d.commission+d.swap+getattr(d,'fee',0) for d in deals if d.position_id in owned and d.time>=start)
+                try:budget_state=store.get('sizing_day',deployment['id'])
+                except KeyError:budget_state={}
+                nav,remaining=daily_envelope(budget_state,policy,equity,weight,float(pnl))
+                store.put('sizing_day',deployment['id'],budget_state)
+            plan=resolve_sizing(policy,platform,spec,equity,weight,deployment.get('portfolio_risk'),remaining,nav)
+            if (plan['mode']=='RISK_USD' or plan['kind']=='notional') and account_info.currency!='USD':
+                raise RuntimeError('Este modo monetario USD requiere una cuenta denominada en USD.')
+            notional=None
+            if platform=='NT8':notional=price*info.point_value
+            elif plan['kind']=='notional' and account_info.currency=='USD':
+                # Let the broker convert the profit currency (also JPY/CHF crosses).
+                probe=self.mt5.order_calc_profit(kind,symbol,1.,price,price*(.99 if direction=='BUY' else 1.01))
+                if probe is not None and math.isfinite(probe) and probe<0:notional=round(abs(probe)/.01,8)
+            volume=quantity(plan,abs(one_lot_loss),notional,info.volume_step,info.volume_min,min(info.volume_max,deployment['max_lot']))
+            cash_risk=plan['max_risk']
+            store.put('sizing_evaluation',deployment['id']+':'+str(deployment['magic']),dict(plan,deployment=deployment['id'],quantity=volume,
+                risk_cash=volume*abs(one_lot_loss),symbol=symbol,platform=platform,checked_at=time.time()))
+        else:
+            volume = floor_volume(min(requested, deployment['max_lot']), info)
         if deployment.get('partial_exit_pct') is not None:
             fraction=deployment['partial_exit_pct']/100
             try:
@@ -359,6 +393,7 @@ class MT5Worker:
             self.ready_algorithms.add(tag)
         magic = deployment['magic']+index
         sub = dict(deployment, magic=magic,name=strategy.name)
+        sub['sizing_strategy']=strategy.to_dict()
         if strategy.exit_mode=='PARTIAL_TP':sub['partial_exit_pct']=strategy.partial_pct
         if deployment.get('uses_source_risk') and deployment.get('origin_type','strategy')=='strategy':
             sub.update(strategy_sizing_mode=strategy.sizing_mode,strategy_risk_multiplier=strategy.risk_multiplier,
