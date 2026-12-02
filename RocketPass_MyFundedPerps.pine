@@ -1,0 +1,271 @@
+// This Pine Script® code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
+//@version=6
+strategy(
+     title                   = "Bot de Promediadas | Gerard Garcia",
+     shorttitle              = "Bot Promediadas",
+     overlay                 = true,
+     initial_capital         = 100000,
+     margin_long             = 5,
+     margin_short            = 5,
+     pyramiding              = 21,
+     commission_type         = strategy.commission.percent,
+     commission_value        = 0.05,
+     calc_on_every_tick      = false,
+     process_orders_on_close = false
+ )
+
+// ============================================================================
+// 1. PARÁMETROS PRINCIPALES (Primeros 8 inputs editables rápido en MFP)
+// ============================================================================
+var string G_CORE = "═══ Modo y Dirección ═══"
+var string G_RISK = "═══ Riesgo y Cesta Global (USD) ═══"
+var string G_GRID = "═══ Cuadrícula Simétrica ═══"
+var string G_ADV  = "═══ Avanzado (Vote40, BE y Visual) ═══"
+
+i_mode        = input.string("AUTO (Vote40)", "Modo de operación", options=["AUTO (Vote40)", "SEMI-AUTO (Preview)"], group=G_CORE, tooltip="AUTO: ejecuta entradas automáticas Vote40 + cuadrícula + SL/TP global. SEMI-AUTO: dibuja preview en vivo de SL, TP y cuadrícula alrededor del precio actual sin auto-entrar.")
+i_direction   = input.string("AUTO", "Dirección", options=["AUTO", "LONG", "SHORT"], group=G_CORE, tooltip="En AUTO sigue la mayoría Vote40. En LONG o SHORT filtra entradas (y define la dirección de preview en SEMI-AUTO).")
+
+i_initial_usd = input.float(10000.0, "Tamaño inicial (USD)", minval=500.0, maxval=1000000.0, step=500.0, group=G_RISK, tooltip="Notional en USD para la entrada inicial.")
+i_sl_usd      = input.float(150.0, "Stop Loss global (USD)", minval=10.0, maxval=500000.0, step=10.0, group=G_RISK, tooltip="Pérdida máxima global de la cesta en USD. Se recalcula con el precio promedio y volumen total.")
+i_tp_usd      = input.float(120.0, "Take Profit global (USD)", minval=10.0, maxval=500000.0, step=10.0, group=G_RISK, tooltip="Objetivo global de la cesta en USD.")
+
+i_limit_count = input.int(3, "Niveles Limit (Contra / SL)", minval=0, maxval=10, group=G_GRID, tooltip="Promediado en contra: órdenes Limit entre entrada y SL global (0 a 10).")
+i_stop_count  = input.int(3, "Niveles Stop (Favor / TP)", minval=0, maxval=10, group=G_GRID, tooltip="Promediado a favor: órdenes Stop Market entre entrada y TP global (0 a 10).")
+i_use_be      = input.bool(true, "Auto Break-Even", group=G_GRID, tooltip="Al alcanzar el % hacia TP, mueve SL a Break-Even + buffer y cancela los Limit pendientes en contra.")
+
+// Parámetros avanzados (conservan defaults de RocketPass & SemiAutoSLTPStrategy)
+i_trend_period    = input.int(40, "Velas de tendencia (Vote40)", minval=5, maxval=300, group=G_ADV)
+i_grid_mult       = input.float(1.0, "Multiplicador por nivel", minval=0.1, maxval=5.0, step=0.1, group=G_ADV)
+i_use_fixed_tp    = input.bool(false, "TP fijo al precio inicial", group=G_ADV, tooltip="Si está activo, el TP queda fijado al precio inicial de entrada (como UseFixedTP en SemiAutoSLTPStrategy).")
+i_be_trigger_pct  = input.float(50.0, "Disparo Break-Even (% TP)", minval=10.0, maxval=95.0, step=5.0, group=G_ADV)
+i_be_buffer_ticks = input.int(2, "Buffer Break-Even (ticks)", minval=0, maxval=100, group=G_ADV)
+i_show_grid       = input.bool(true, "Mostrar líneas de cuadrícula / preview", group=G_ADV)
+i_show_table      = input.bool(true, "Mostrar panel HUD", group=G_ADV)
+
+// ============================================================================
+// 2. FUNCIONES DE CÁLCULO (RocketMath + SemiAutoSLTPStrategy)
+// ============================================================================
+f_protection(float avg_price, float qty, float pt_val, float loss_usd, float profit_usd, int side, float tick) =>
+    float denom  = math.max(qty * pt_val, 1e-10)
+    float raw_sl = avg_price - side * (loss_usd / denom)
+    float raw_tp = avg_price + side * (profit_usd / denom)
+    float sl_px  = side == 1 ? math.ceil(raw_sl / tick) * tick : math.floor(raw_sl / tick) * tick
+    float tp_px  = side == 1 ? math.ceil(raw_tp / tick) * tick : math.floor(raw_tp / tick) * tick
+    sl_px := side == 1 ? math.max(tick, sl_px) : sl_px
+    tp_px := side == -1 ? math.max(tick, tp_px) : tp_px
+    [sl_px, tp_px]
+
+// ============================================================================
+// 3. SEÑAL VOTE40 (Últimas N velas cerradas)
+// ============================================================================
+int bull_votes = 0
+int bear_votes = 0
+int neu_votes  = 0
+
+bool warmed_up = bar_index >= i_trend_period - 1
+
+if warmed_up
+    for i = 0 to i_trend_period - 1
+        if close[i] > open[i]
+            bull_votes += 1
+        else if close[i] < open[i]
+            bear_votes += 1
+        else
+            neu_votes += 1
+
+int vote_balance = bull_votes - bear_votes
+int signal = 0
+if warmed_up
+    if vote_balance > 0 and i_direction != "SHORT"
+        signal := 1
+    else if vote_balance < 0 and i_direction != "LONG"
+        signal := -1
+
+bool is_auto_mode = i_mode == "AUTO (Vote40)"
+
+// ============================================================================
+// 4. ESTADO DE CESTA, CUADRÍCULA Y BREAK-EVEN
+// ============================================================================
+float tick   = syminfo.mintick > 0 ? syminfo.mintick : 0.01
+float pt_val = syminfo.pointvalue > 0 ? syminfo.pointvalue : 1.0
+
+var bool        grid_placed   = false
+var bool        just_closed   = false
+var bool        be_triggered  = false
+var float       basket_sl     = na
+var float       basket_tp     = na
+var float       initial_tp_px = na
+var float       level_qty     = na
+var array<line> grid_lines    = array.new<line>()
+
+f_clear_lines(array<line> arr) =>
+    if array.size(arr) > 0
+        for j = 0 to array.size(arr) - 1
+            line.delete(array.get(arr, j))
+        array.clear(arr)
+
+bool in_pos = strategy.position_size != 0
+
+// Al cerrar cesta: cancelar todas las órdenes pendientes y limpiar estado
+if not in_pos and grid_placed
+    strategy.cancel_all()
+    f_clear_lines(grid_lines)
+    grid_placed   := false
+    be_triggered  := false
+    basket_sl     := na
+    basket_tp     := na
+    initial_tp_px := na
+    level_qty     := na
+    just_closed   := true
+else if not in_pos
+    just_closed := false
+
+// ============================================================================
+// 5. ENTRADA INICIAL AUTOMÁTICA (Solo en modo AUTO, estando flat)
+// ============================================================================
+if is_auto_mode and not in_pos and not just_closed and warmed_up and signal != 0
+    float init_qty = i_initial_usd / (close * pt_val)
+    if init_qty > 0
+        level_qty := init_qty * i_grid_mult
+        if signal == 1
+            strategy.entry("R_INIT", strategy.long, qty=init_qty, comment="RocketPass Long")
+        else
+            strategy.entry("R_INIT", strategy.short, qty=init_qty, comment="RocketPass Short")
+
+// ============================================================================
+// 6. GESTIÓN DE CESTA ABIERTA: SL/TP GLOBAL, BREAK-EVEN Y CUADRÍCULA
+// ============================================================================
+if in_pos
+    int   side    = strategy.position_size > 0 ? 1 : -1
+    float abs_qty = math.abs(strategy.position_size)
+    float avg_px  = strategy.position_avg_price
+
+    [calc_sl, calc_tp] = f_protection(avg_px, abs_qty, pt_val, i_sl_usd, i_tp_usd, side, tick)
+
+    if not grid_placed
+        initial_tp_px := calc_tp
+
+    float active_tp = i_use_fixed_tp and not na(initial_tp_px) ? initial_tp_px : calc_tp
+
+    // Verificación de Auto Break-Even (SemiAutoSLTPStrategy)
+    if i_use_be and not be_triggered
+        float tp_dist      = math.abs(active_tp - avg_px)
+        float trigger_dist = tp_dist * (i_be_trigger_pct / 100.0)
+        bool hit_be = (side == 1 and high >= avg_px + trigger_dist) or (side == -1 and low <= avg_px - trigger_dist)
+        if hit_be and trigger_dist > 0
+            be_triggered := true
+            // Cancelar todos los Limit en contra pendientes; mantener solo los Stop a favor
+            if i_limit_count > 0
+                for k = 1 to i_limit_count
+                    strategy.cancel("RL_" + str.tostring(k))
+
+    float active_sl = calc_sl
+    if be_triggered
+        float be_px = avg_px + side * (i_be_buffer_ticks * tick)
+        active_sl := math.round(be_px / tick) * tick
+
+    basket_sl := active_sl
+    basket_tp := active_tp
+
+    // Actualizar salida global OCO para toda la cesta
+    strategy.exit("R_EXIT", limit=basket_tp, stop=basket_sl, comment_profit="RocketPass TP", comment_loss=be_triggered ? "RocketPass BE" : "RocketPass SL")
+
+    // Colocar cuadrícula fija una sola vez al abrir la cesta
+    if not grid_placed
+        float q_lvl = na(level_qty) ? abs_qty * i_grid_mult : level_qty
+
+        // A) Promediado en Contra (Limit entre entrada y SL)
+        if i_limit_count > 0 and math.abs(basket_sl - avg_px) / tick >= i_limit_count + 1
+            for k = 1 to i_limit_count
+                float frac   = k / (i_limit_count + 1.0)
+                float raw_px = avg_px + (basket_sl - avg_px) * frac
+                float px     = math.round(raw_px / tick) * tick
+                if px > math.min(avg_px, basket_sl) and px < math.max(avg_px, basket_sl)
+                    string oid = "RL_" + str.tostring(k)
+                    if side == 1
+                        strategy.entry(oid, strategy.long, qty=q_lvl, limit=px, comment="Contra #" + str.tostring(k))
+                    else
+                        strategy.entry(oid, strategy.short, qty=q_lvl, limit=px, comment="Contra #" + str.tostring(k))
+                    if i_show_grid
+                        line l = line.new(bar_index, px, bar_index + 1, px, extend=extend.right, color=color.new(color.orange, 35), style=line.style_dashed, width=1)
+                        array.push(grid_lines, l)
+
+        // B) Promediado a Favor (Stop Market entre entrada y TP)
+        if i_stop_count > 0 and math.abs(basket_tp - avg_px) / tick >= i_stop_count + 1
+            for k = 1 to i_stop_count
+                float frac   = k / (i_stop_count + 1.0)
+                float raw_px = avg_px + (basket_tp - avg_px) * frac
+                float px     = math.round(raw_px / tick) * tick
+                if px > math.min(avg_px, basket_tp) and px < math.max(avg_px, basket_tp)
+                    string oid = "RS_" + str.tostring(k)
+                    if side == 1
+                        strategy.entry(oid, strategy.long, qty=q_lvl, stop=px, comment="Favor #" + str.tostring(k))
+                    else
+                        strategy.entry(oid, strategy.short, qty=q_lvl, stop=px, comment="Favor #" + str.tostring(k))
+                    if i_show_grid
+                        line l = line.new(bar_index, px, bar_index + 1, px, extend=extend.right, color=color.new(color.aqua, 35), style=line.style_dotted, width=1)
+                        array.push(grid_lines, l)
+
+        grid_placed := true
+
+// ============================================================================
+// 7. MODO SEMI-AUTO PREVIEW (Plot nativo 100% compatible con MFP y /trade)
+// ============================================================================
+bool show_preview = not is_auto_mode and not in_pos and i_show_grid
+int  prev_side    = i_direction == "SHORT" ? -1 : i_direction == "LONG" ? 1 : (signal != 0 ? signal : 1)
+float prev_qty    = i_initial_usd / (close * pt_val)
+[prev_sl_raw, prev_tp_raw] = f_protection(close, prev_qty, pt_val, i_sl_usd, i_tp_usd, prev_side, tick)
+
+float prev_entry = show_preview ? close       : na
+float prev_tp    = show_preview ? prev_tp_raw : na
+float prev_sl    = show_preview ? prev_sl_raw : na
+float prev_lim1  = show_preview and i_limit_count >= 1 ? math.round((close + (prev_sl_raw - close) * 1.0 / (i_limit_count + 1.0)) / tick) * tick : na
+float prev_stp1  = show_preview and i_stop_count  >= 1 ? math.round((close + (prev_tp_raw - close) * 1.0 / (i_stop_count  + 1.0)) / tick) * tick : na
+
+// ============================================================================
+// 8. GRÁFICOS DE PRECIO PROMEDIO, SL/TP GLOBALES Y PREVIEW SEMI-AUTO
+// ============================================================================
+p_avg = plot(in_pos ? strategy.position_avg_price : prev_entry, "Precio Promedio / Ref", color=color.new(color.white, 20), style=plot.style_linebr, linewidth=2)
+p_tp  = plot(in_pos ? basket_tp : prev_tp, "TP Global / Preview", color=color.new(color.lime, 10), style=plot.style_linebr, linewidth=2)
+p_sl  = plot(in_pos ? basket_sl : prev_sl, "SL Global / Preview", color=be_triggered ? color.new(color.yellow, 10) : color.new(color.red, 10), style=plot.style_linebr, linewidth=2)
+
+plot(prev_lim1, "Preview Contra #1", color=color.new(color.orange, 25), style=plot.style_linebr, linewidth=1)
+plot(prev_stp1, "Preview Favor #1",  color=color.new(color.aqua, 25),   style=plot.style_linebr, linewidth=1)
+
+fill(p_avg, p_tp, color=color.new(color.lime, 88), title="Zona TP")
+fill(p_avg, p_sl, color=be_triggered ? color.new(color.yellow, 88) : color.new(color.red, 88), title="Zona SL")
+
+// ============================================================================
+// 9. PANEL DE ESTADO (HUD)
+// ============================================================================
+var table hud = table.new(position.top_right, 2, 7, bgcolor=color.new(color.black, 20), border_color=color.new(color.gray, 60), border_width=1)
+
+if i_show_table and barstate.islast
+    string sig_txt = not warmed_up ? "ANALIZANDO" : (signal == 1 ? "ALCISTA ▲" : signal == -1 ? "BAJISTA ▼" : "NEUTRAL ─")
+    color  sig_col = not warmed_up ? color.gray : (signal == 1 ? color.lime : signal == -1 ? color.red : color.yellow)
+
+    string pos_txt = not in_pos ? "FLAT" : (strategy.position_size > 0 ? "LONG" : "SHORT")
+    color  pos_col = not in_pos ? color.gray : (strategy.position_size > 0 ? color.lime : color.red)
+
+    float notional_usd = math.abs(strategy.position_size) * close * pt_val
+
+    table.cell(hud, 0, 0, "Bot de Promediadas", text_color=color.white, text_size=size.small, bgcolor=color.new(color.navy, 20))
+    table.cell(hud, 1, 0, is_auto_mode ? "AUTO Vote" + str.tostring(i_trend_period) : "SEMI-AUTO", text_color=color.aqua, text_size=size.small, bgcolor=color.new(color.navy, 20))
+
+    table.cell(hud, 0, 1, "Señal Vote" + str.tostring(i_trend_period), text_color=color.silver, text_size=size.small)
+    table.cell(hud, 1, 1, sig_txt, text_color=sig_col, text_size=size.small)
+
+    table.cell(hud, 0, 2, "Votos (▲ / ▼ / ─)", text_color=color.silver, text_size=size.small)
+    table.cell(hud, 1, 2, str.tostring(bull_votes) + " / " + str.tostring(bear_votes) + " / " + str.tostring(neu_votes), text_color=color.white, text_size=size.small)
+
+    table.cell(hud, 0, 3, "Posición", text_color=color.silver, text_size=size.small)
+    table.cell(hud, 1, 3, pos_txt + (in_pos ? " ($" + str.tostring(notional_usd, "#,##0") + ")" : ""), text_color=pos_col, text_size=size.small)
+
+    table.cell(hud, 0, 4, "TP / SL Global", text_color=color.silver, text_size=size.small)
+    table.cell(hud, 1, 4, in_pos ? str.tostring(basket_tp, format.mintick) + " / " + str.tostring(basket_sl, format.mintick) : "—", text_color=color.white, text_size=size.small)
+
+    table.cell(hud, 0, 5, "Break-Even", text_color=color.silver, text_size=size.small)
+    table.cell(hud, 1, 5, not i_use_be ? "OFF" : (be_triggered ? "ACTIVO ✓" : "ARMADO (" + str.tostring(i_be_trigger_pct, "#") + "%)"), text_color=be_triggered ? color.lime : color.silver, text_size=size.small)
+
+    table.cell(hud, 0, 6, "Cuadrícula", text_color=color.silver, text_size=size.small)
+    table.cell(hud, 1, 6, str.tostring(i_limit_count) + " Lim / " + str.tostring(i_stop_count) + " Stp", text_color=color.orange, text_size=size.small)

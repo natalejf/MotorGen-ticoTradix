@@ -1,0 +1,175 @@
+// This Pine Script® code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
+//@version=6
+strategy(
+     title                   = "Range Breakout NAS100 | Gerard Garcia",
+     shorttitle              = "Range Breakout",
+     overlay                 = true,
+     initial_capital         = 100000,
+     margin_long             = 5,
+     margin_short            = 5,
+     pyramiding              = 1,
+     commission_type         = strategy.commission.percent,
+     commission_value        = 0.0025,
+     calc_on_every_tick      = false,
+     process_orders_on_close = false
+ )
+
+// ============================================================================
+// 1. PARÁMETROS PRINCIPALES (Primeros 8 inputs editables rápido en MFP)
+// ============================================================================
+var string G_TIME = "═══ 1. Horario de Apertura ═══"
+var string G_RISK = "═══ 2. Cuenta y Gestión de Riesgo ═══"
+var string G_TICK = "═══ 3. SL/TP Fijo en Ticks (Opcional) ═══"
+var string G_VIS  = "═══ 4. Sesión y Visualización ═══"
+
+i_start_hour   = input.int(10, "Hora apertura rango", minval=0, maxval=23, step=1, group=G_TIME, tooltip="Hora exacta de la vela que define el rango de apertura (ej. 10:30 en UTC-3 o 9:30 en America/New_York).")
+i_start_min    = input.int(30, "Minuto apertura rango", minval=0, maxval=59, step=1, group=G_TIME)
+i_tz           = input.string("UTC-3", "Zona horaria", options=["UTC-3", "America/New_York", "UTC-4", "UTC-5", "UTC"], group=G_TIME, tooltip="UTC-3 coincide con tu configuración original de NinjaTrader (10:30). Usa America/New_York + 9:30 para ajuste automático de horario de verano.")
+
+i_account_size = input.float(50000.0, "Valor de la cuenta (USD)", minval=500.0, maxval=10000000.0, step=500.0, group=G_RISK, tooltip="Tamaño de tu cuenta en USD para calcular Equity, % de Retorno y % de Drawdown.")
+i_notional_usd = input.float(25000.0, "Posición en USD (Notional)", minval=500.0, maxval=1000000.0, step=500.0, group=G_RISK, tooltip="Tamaño de cada posición en USD (se convierte automáticamente a cantidad del activo).")
+i_rr_ratio     = input.float(1.1, "RR Ratio (TP = SL × RR)", minval=0.1, maxval=20.0, step=0.1, group=G_RISK, tooltip="Si SL/TP por ticks está desactivado: Long SL = Low del rango, Short SL = High del rango, TP = distancia SL × RR.")
+
+i_use_ticks    = input.bool(false, "Usar Ticks para SL/TP", group=G_TICK)
+i_sl_ticks     = input.int(40, "Stop Loss (Ticks)", minval=1, maxval=10000, step=1, group=G_TICK)
+i_tp_ticks     = input.int(44, "Take Profit (Ticks)", minval=1, maxval=10000, step=1, group=G_TICK)
+
+i_close_eod    = input.bool(true, "Cerrar posición al cambio de día", group=G_VIS)
+i_show_box     = input.bool(true, "Mostrar caja del rango (azul)", group=G_VIS)
+i_show_table   = input.bool(true, "Mostrar panel de estadísticas", group=G_VIS)
+
+// ============================================================================
+// 2. DETECCIÓN DE DÍA Y VELA DE APERTURA (Exacto a RangeBreakoutStrategy.cs)
+// ============================================================================
+int cur_year  = year(time, i_tz)
+int cur_month = month(time, i_tz)
+int cur_day   = dayofmonth(time, i_tz)
+int cur_hour  = hour(time, i_tz)
+int cur_min   = minute(time, i_tz)
+int day_key   = cur_year * 10000 + cur_month * 100 + cur_day
+
+float tick   = syminfo.mintick > 0 ? syminfo.mintick : 0.01
+float pt_val = syminfo.pointvalue > 0 ? syminfo.pointvalue : 1.0
+
+var int   last_day_key = na
+var bool  range_set    = false
+var bool  trade_today  = false
+var float range_high   = na
+var float range_low    = na
+var float active_tp    = na
+var float active_sl    = na
+
+bool is_new_day = na(last_day_key) or day_key != last_day_key
+
+if is_new_day
+    if i_close_eod and strategy.position_size != 0
+        strategy.close_all(comment="EOD Close")
+    last_day_key := day_key
+    range_set    := false
+    trade_today  := false
+    range_high   := na
+    range_low    := na
+    active_tp    := na
+    active_sl    := na
+
+// Captura de la vela de apertura (no opera en esa misma vela)
+bool just_captured_range = false
+if not range_set and cur_hour == i_start_hour and cur_min == i_start_min
+    range_high          := high
+    range_low           := low
+    range_set           := true
+    just_captured_range := true
+
+// ============================================================================
+// 3. SEÑAL DE RUPTURA (Máximo 1 trade por día, cuerpo a favor del breakout)
+// ============================================================================
+bool in_pos = strategy.position_size != 0
+
+if not in_pos and trade_today
+    active_tp := na
+    active_sl := na
+
+if range_set and not just_captured_range and not trade_today and not in_pos
+    bool bull_body = close > open
+    bool bear_body = close < open
+    float qty      = i_notional_usd / (close * pt_val)
+
+    if bull_body and close > range_high and qty > 0
+        float sl_px = i_use_ticks ? close - (i_sl_ticks * tick) : range_low
+        float tp_px = i_use_ticks ? close + (i_tp_ticks * tick) : close + (close - sl_px) * i_rr_ratio
+        sl_px := math.max(tick, math.round(sl_px / tick) * tick)
+        tp_px := math.round(tp_px / tick) * tick
+
+        if sl_px < close and tp_px > close
+            active_sl   := sl_px
+            active_tp   := tp_px
+            trade_today := true
+            strategy.entry("RB_Long", strategy.long, qty=qty, comment="RB Long")
+            strategy.exit("RB_Long_Exit", from_entry="RB_Long", stop=sl_px, limit=tp_px, comment_profit="RB TP", comment_loss="RB SL")
+
+    else if bear_body and close < range_low and qty > 0
+        float sl_px = i_use_ticks ? close + (i_sl_ticks * tick) : range_high
+        float tp_px = i_use_ticks ? close - (i_tp_ticks * tick) : close - (sl_px - close) * i_rr_ratio
+        sl_px := math.round(sl_px / tick) * tick
+        tp_px := math.max(tick, math.round(tp_px / tick) * tick)
+
+        if sl_px > close and tp_px < close
+            active_sl   := sl_px
+            active_tp   := tp_px
+            trade_today := true
+            strategy.entry("RB_Short", strategy.short, qty=qty, comment="RB Short")
+            strategy.exit("RB_Short_Exit", from_entry="RB_Short", stop=sl_px, limit=tp_px, comment_profit="RB TP", comment_loss="RB SL")
+
+// ============================================================================
+// 4. VISUALIZACIÓN: CAJA DEL RANGO + LÍNEAS TP / SL
+// ============================================================================
+p_rh = plot(i_show_box and range_set ? range_high : na, "Range High", color=color.new(#1E90FF, 20), style=plot.style_linebr, linewidth=1)
+p_rl = plot(i_show_box and range_set ? range_low  : na, "Range Low",  color=color.new(#1E90FF, 20), style=plot.style_linebr, linewidth=1)
+fill(p_rh, p_rl, color=color.new(#1E90FF, 82), title="Opening Range Box")
+
+p_entry = plot(in_pos ? strategy.position_avg_price : na, "Entrada", color=color.new(color.white, 20), style=plot.style_linebr, linewidth=1)
+p_tp    = plot(in_pos ? active_tp : na, "Take Profit", color=color.new(color.lime, 10), style=plot.style_linebr, linewidth=2)
+p_sl    = plot(in_pos ? active_sl : na, "Stop Loss",   color=color.new(color.red, 10),  style=plot.style_linebr, linewidth=2)
+
+fill(p_entry, p_tp, color=color.new(color.lime, 88), title="Zona TP")
+fill(p_entry, p_sl, color=color.new(color.red, 88),  title="Zona SL")
+
+// ============================================================================
+// 5. PANEL DE ESTADÍSTICAS (Con Valor de Cuenta y Posición en USD)
+// ============================================================================
+var table hud = table.new(position.bottom_right, 2, 8, bgcolor=color.new(color.black, 25), border_color=color.new(color.white, 40), border_width=1)
+
+if i_show_table and barstate.islast
+    int   total_tr   = strategy.closedtrades
+    int   wins       = strategy.wintrades
+    int   losses     = strategy.losstrades
+    float win_rate   = total_tr > 0 ? (wins * 100.0 / total_tr) : 0.0
+    float net_pnl    = strategy.netprofit
+    float cur_equity = i_account_size + net_pnl
+    float ret_pct    = i_account_size > 0 ? (net_pnl * 100.0 / i_account_size) : 0.0
+    float max_dd     = strategy.max_drawdown
+    float dd_pct     = i_account_size > 0 ? (max_dd * 100.0 / i_account_size) : 0.0
+
+    table.cell(hud, 0, 0, "RANGE BREAKOUT v3", text_color=color.white, text_size=size.small, bgcolor=color.new(#1E90FF, 35))
+    table.cell(hud, 1, 0, str.tostring(i_start_hour, "00") + ":" + str.tostring(i_start_min, "00") + " " + i_tz, text_color=color.white, text_size=size.small, bgcolor=color.new(#1E90FF, 35))
+
+    table.cell(hud, 0, 1, "Cuenta / Posición", text_color=color.silver, text_size=size.small)
+    table.cell(hud, 1, 1, "$" + str.tostring(i_account_size, "#,##0") + " / $" + str.tostring(i_notional_usd, "#,##0"), text_color=color.aqua, text_size=size.small)
+
+    table.cell(hud, 0, 2, "Equity Actual", text_color=color.silver, text_size=size.small)
+    table.cell(hud, 1, 2, "$" + str.tostring(cur_equity, "#,##0.00"), text_color=cur_equity >= i_account_size ? color.lime : color.red, text_size=size.small)
+
+    table.cell(hud, 0, 3, "Rango Hoy", text_color=color.silver, text_size=size.small)
+    table.cell(hud, 1, 3, range_set ? str.tostring(range_high, format.mintick) + " / " + str.tostring(range_low, format.mintick) : "Esperando...", text_color=color.white, text_size=size.small)
+
+    table.cell(hud, 0, 4, "Net P&L", text_color=color.silver, text_size=size.small)
+    table.cell(hud, 1, 4, (net_pnl >= 0 ? "+$" : "-$") + str.tostring(math.abs(net_pnl), "#,##0.00"), text_color=net_pnl >= 0 ? color.lime : color.red, text_size=size.small)
+
+    table.cell(hud, 0, 5, "Win Rate", text_color=color.silver, text_size=size.small)
+    table.cell(hud, 1, 5, str.tostring(win_rate, "0.0") + "% (" + str.tostring(wins) + "W/" + str.tostring(losses) + "L)", text_color=color.white, text_size=size.small)
+
+    table.cell(hud, 0, 6, "Max Drawdown", text_color=color.silver, text_size=size.small)
+    table.cell(hud, 1, 6, "$" + str.tostring(max_dd, "#,##0.00") + " (" + str.tostring(dd_pct, "0.00") + "%)", text_color=color.orange, text_size=size.small)
+
+    table.cell(hud, 0, 7, "Total Return", text_color=color.silver, text_size=size.small)
+    table.cell(hud, 1, 7, (ret_pct >= 0 ? "+" : "") + str.tostring(ret_pct, "0.00") + "%", text_color=ret_pct >= 0 ? color.lime : color.red, text_size=size.small)

@@ -5,6 +5,11 @@ __pycache__/
 .ipynb_checkpoints/
 *.log
 .env
+.env.*
+!.env.example
+*.compilecheck.dll
+data/*.db
+data/*.db-*
 venv/
 .venv/
 data/saved_strategies/*
