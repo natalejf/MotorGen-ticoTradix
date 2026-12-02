@@ -159,13 +159,17 @@ class Strategy:
         avg_recompute_stop: bool = False,
         parent_ids: Optional[List[str]] = None,
         generation: int = 0,
-        data_source: str = "yahoo"
+        data_source: str = "yahoo",
+        signal_timing: str = "bar_close_next_open"
     ):
         self.id = strategy_id or f"strat_{uuid.uuid4().hex[:8]}"
         self.name = name or f"Algo {self.id[-4:].upper()} ({symbol} {timeframe})"
         self.symbol = symbol
         self.timeframe = timeframe
         self.data_source = data_source
+        if signal_timing != 'bar_close_next_open':
+            raise ValueError('La ejecución intravela requiere un modelo de ticks validado; este algoritmo usa cierre de vela.')
+        self.signal_timing = signal_timing
         self.mtf_timeframe = mtf_timeframe
         self.direction = direction
         self.prop_firm_filter = bool(prop_firm_filter)
@@ -240,6 +244,7 @@ class Strategy:
             "symbol": self.symbol,
             "timeframe": self.timeframe,
             "data_source": self.data_source,
+            "signal_timing": self.signal_timing,
             "mtf_timeframe": self.mtf_timeframe,
             "direction": self.direction,
             "prop_firm_filter": self.prop_firm_filter,
@@ -311,6 +316,7 @@ class Strategy:
             symbol=d.get("symbol", "EURUSD"),
             timeframe=d.get("timeframe", "1h"),
             data_source=d.get("data_source", "yahoo"),
+            signal_timing=d.get("signal_timing", "bar_close_next_open"),
             mtf_timeframe=d.get("mtf_timeframe"),
             direction=d.get("direction", "BOTH"),
             prop_firm_filter=d.get("prop_firm_filter", False),

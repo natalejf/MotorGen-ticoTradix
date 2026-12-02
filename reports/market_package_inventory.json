@@ -1,0 +1,600 @@
+{
+  "window": "2006-2025",
+  "assets": [
+    {
+      "symbol": "AUDJPY",
+      "status": "complete",
+      "coverage_status": "20_years",
+      "volume_kind": "mixed_unavailable",
+      "sources": {
+        "forexsb": 94298,
+        "histdata": 30294
+      },
+      "timeframes": {
+        "1h": {
+          "bars": 124592,
+          "start": "2006-01-03 00:00:00+00:00",
+          "end": "2025-12-31 21:00:00+00:00",
+          "bytes": 2577464,
+          "sha256": "cc4fa9cc1f089d61cdb704a52b8210bbd8a571e009138dce582a6c08dcfa62c0"
+        },
+        "4h": {
+          "bars": 32195,
+          "start": "2006-01-03 00:00:00+00:00",
+          "end": "2025-12-31 20:00:00+00:00",
+          "bytes": 826925,
+          "sha256": "52855f648ba495dae833f10ec5ef2efe9c92020dd469fa4751422c350e27d804"
+        },
+        "1d": {
+          "bars": 6245,
+          "start": "2006-01-03 00:00:00+00:00",
+          "end": "2025-12-31 00:00:00+00:00",
+          "bytes": 189701,
+          "sha256": "21cdf8a1fa2a12714736ca0b447da8b8864f1676995f671d65250dc06609c536"
+        }
+      },
+      "quarantined_sources": {}
+    },
+    {
+      "symbol": "AUDUSD",
+      "status": "complete",
+      "coverage_status": "20_years",
+      "volume_kind": "mixed_unavailable",
+      "sources": {
+        "dukascopy": 56849,
+        "forexsb": 37450,
+        "histdata": 30320
+      },
+      "timeframes": {
+        "1h": {
+          "bars": 124619,
+          "start": "2006-01-03 00:00:00+00:00",
+          "end": "2025-12-31 21:00:00+00:00",
+          "bytes": 3177285,
+          "sha256": "a2407f9bb5225cda5ba3afe2f124cba327f428339a1dda0e0a07659a9d80a5a3"
+        },
+        "4h": {
+          "bars": 32206,
+          "start": "2006-01-03 00:00:00+00:00",
+          "end": "2025-12-31 20:00:00+00:00",
+          "bytes": 996652,
+          "sha256": "efcda6c6ca70a03943bfb9b85abd03a5d4335f79919e34926f9eddc1b2cf4bd0"
+        },
+        "1d": {
+          "bars": 6248,
+          "start": "2006-01-03 00:00:00+00:00",
+          "end": "2025-12-31 00:00:00+00:00",
+          "bytes": 255083,
+          "sha256": "91c6237449bd3de5161ccaf359f07b19a9f7e11366923aa825386725f9979a87"
+        }
+      },
+      "quarantined_sources": {}
+    },
+    {
+      "symbol": "BTCUSD",
+      "status": "complete",
+      "coverage_status": "shorter_history",
+      "volume_kind": "BTC_traded",
+      "sources": {
+        "bitstamp": 79944
+      },
+      "timeframes": {
+        "1h": {
+          "bars": 79944,
+          "start": "2016-11-18 00:00:00+00:00",
+          "end": "2025-12-31 23:00:00+00:00",
+          "bytes": 3130160,
+          "sha256": "7ac5fca387cdefb8e8216b5d58f3454d443ac3a0c47eebc91024b1bf15d2511f"
+        },
+        "4h": {
+          "bars": 19986,
+          "start": "2016-11-18 00:00:00+00:00",
+          "end": "2025-12-31 20:00:00+00:00",
+          "bytes": 758917,
+          "sha256": "ad96d3bf6e78079a6053da3947ad1db510a7aab785168cedcdbd2949c29bc245"
+        },
+        "1d": {
+          "bars": 3331,
+          "start": "2016-11-18 00:00:00+00:00",
+          "end": "2025-12-31 00:00:00+00:00",
+          "bytes": 131567,
+          "sha256": "fe30b68d7173253bc7009b055cd59f8c0a0f7e2fdac68bfaaf1af7f65678807c"
+        }
+      },
+      "quarantined_sources": {}
+    },
+    {
+      "symbol": "EURGBP",
+      "status": "complete",
+      "coverage_status": "20_years",
+      "volume_kind": "mixed_unavailable",
+      "sources": {
+        "forexsb": 94292,
+        "histdata": 30341
+      },
+      "timeframes": {
+        "1h": {
+          "bars": 124633,
+          "start": "2006-01-03 00:00:00+00:00",
+          "end": "2025-12-31 21:00:00+00:00",
+          "bytes": 2539760,
+          "sha256": "99a48d63f7e14d4d7ace8d0f2e5e1adbc0ae120f32a15f51691467c47fa7e439"
+        },
+        "4h": {
+          "bars": 32207,
+          "start": "2006-01-03 00:00:00+00:00",
+          "end": "2025-12-31 20:00:00+00:00",
+          "bytes": 888704,
+          "sha256": "a4f125c40c077e0fb472113c54b9d927e3e0da910475858796c51e2eb7e5bc98"
+        },
+        "1d": {
+          "bars": 6247,
+          "start": "2006-01-03 00:00:00+00:00",
+          "end": "2025-12-31 00:00:00+00:00",
+          "bytes": 233151,
+          "sha256": "41d37174ea348bc92cef09c6e83da61500da740fc4e7d86d80129793dacc2e8a"
+        }
+      },
+      "quarantined_sources": {}
+    },
+    {
+      "symbol": "EURJPY",
+      "status": "complete",
+      "coverage_status": "20_years",
+      "volume_kind": "mixed_unavailable",
+      "sources": {
+        "forexsb": 94300,
+        "histdata": 30336
+      },
+      "timeframes": {
+        "1h": {
+          "bars": 124636,
+          "start": "2006-01-03 00:00:00+00:00",
+          "end": "2025-12-31 21:00:00+00:00",
+          "bytes": 2836339,
+          "sha256": "9f3a68ab9370686aea0a0ec838daaec8fbc95e23373d598f8f0a9bf952420908"
+        },
+        "4h": {
+          "bars": 32207,
+          "start": "2006-01-03 00:00:00+00:00",
+          "end": "2025-12-31 20:00:00+00:00",
+          "bytes": 875390,
+          "sha256": "df44d350d08fddec9d4fc8c5b20ad0e12f6076a4de6de4ea74647bac8db3cc32"
+        },
+        "1d": {
+          "bars": 6248,
+          "start": "2006-01-03 00:00:00+00:00",
+          "end": "2025-12-31 00:00:00+00:00",
+          "bytes": 193514,
+          "sha256": "8c2a6b7247c8b03126b44fdeec68374b7994eeb41c1cb83b1641516a3a86c0f3"
+        }
+      },
+      "quarantined_sources": {}
+    },
+    {
+      "symbol": "EURUSD",
+      "status": "complete",
+      "coverage_status": "20_years",
+      "volume_kind": "mixed_unavailable",
+      "sources": {
+        "dukascopy": 56850,
+        "forexsb": 37447,
+        "histdata": 30355
+      },
+      "timeframes": {
+        "1h": {
+          "bars": 124652,
+          "start": "2006-01-03 00:00:00+00:00",
+          "end": "2025-12-31 21:00:00+00:00",
+          "bytes": 3298568,
+          "sha256": "0b834901262ffa951bf4fde13f9afe9ea1697598bab512be138b264ea9f67809"
+        },
+        "4h": {
+          "bars": 32209,
+          "start": "2006-01-03 00:00:00+00:00",
+          "end": "2025-12-31 20:00:00+00:00",
+          "bytes": 1038611,
+          "sha256": "b05f63f1937c8def68a852c23db600c311404b72a551318b7382340deb251564"
+        },
+        "1d": {
+          "bars": 6248,
+          "start": "2006-01-03 00:00:00+00:00",
+          "end": "2025-12-31 00:00:00+00:00",
+          "bytes": 259238,
+          "sha256": "57914cacf0ffbc0abf260c486b2cb0d68b3f82b6766a69981c2511079bb743bd"
+        }
+      },
+      "quarantined_sources": {}
+    },
+    {
+      "symbol": "GBPJPY",
+      "status": "complete",
+      "coverage_status": "20_years",
+      "volume_kind": "mixed_unavailable",
+      "sources": {
+        "forexsb": 94300,
+        "histdata": 30281
+      },
+      "timeframes": {
+        "1h": {
+          "bars": 124581,
+          "start": "2006-01-03 00:00:00+00:00",
+          "end": "2025-12-31 21:00:00+00:00",
+          "bytes": 2947696,
+          "sha256": "02f78a4f245fbcb489736f532e2bbe1daf6ed874094bced274f6d5b7ccae769f"
+        },
+        "4h": {
+          "bars": 32190,
+          "start": "2006-01-03 00:00:00+00:00",
+          "end": "2025-12-31 20:00:00+00:00",
+          "bytes": 899428,
+          "sha256": "9cae13970f3b65c127e113c5e814318e811e10a49d9656e8eb8ace19137a348b"
+        },
+        "1d": {
+          "bars": 6244,
+          "start": "2006-01-03 00:00:00+00:00",
+          "end": "2025-12-31 00:00:00+00:00",
+          "bytes": 196354,
+          "sha256": "77bf64635d957f5c44b3415db2fbe97ac887dbd7db8824c7c867657c23cb8a0a"
+        }
+      },
+      "quarantined_sources": {}
+    },
+    {
+      "symbol": "GBPUSD",
+      "status": "complete",
+      "coverage_status": "20_years",
+      "volume_kind": "mixed_unavailable",
+      "sources": {
+        "dukascopy": 56847,
+        "forexsb": 37452,
+        "histdata": 30341
+      },
+      "timeframes": {
+        "1h": {
+          "bars": 124640,
+          "start": "2006-01-03 00:00:00+00:00",
+          "end": "2025-12-31 21:00:00+00:00",
+          "bytes": 3468134,
+          "sha256": "c93fb4f0b39516cdd5157831d911a8c957052cd745a315fcfc546f692a4170d1"
+        },
+        "4h": {
+          "bars": 32207,
+          "start": "2006-01-03 00:00:00+00:00",
+          "end": "2025-12-31 20:00:00+00:00",
+          "bytes": 1085117,
+          "sha256": "edc529b15a35a29baf586ce843d0045a62e8155f8a843e3bcd6ee2f88bcddad6"
+        },
+        "1d": {
+          "bars": 6247,
+          "start": "2006-01-03 00:00:00+00:00",
+          "end": "2025-12-31 00:00:00+00:00",
+          "bytes": 265277,
+          "sha256": "e31345228cb2acf1aa9b1c2a5831126065cd9ca650c25f401fa8151d16b441c3"
+        }
+      },
+      "quarantined_sources": {}
+    },
+    {
+      "symbol": "NASDAQ",
+      "status": "complete",
+      "coverage_status": "shorter_history",
+      "volume_kind": "provider_quote_volume",
+      "sources": {
+        "dukascopy": 50723,
+        "forexsb": 16851
+      },
+      "timeframes": {
+        "1h": {
+          "bars": 67574,
+          "start": "2013-05-22 15:00:00+00:00",
+          "end": "2025-12-31 21:00:00+00:00",
+          "bytes": 2623338,
+          "sha256": "4373a60be72d9ad2f13bb8db333dedcef37ddbc3f873d4feb9a5f1ec864d7fd2"
+        },
+        "4h": {
+          "bars": 18897,
+          "start": "2013-05-22 12:00:00+00:00",
+          "end": "2025-12-31 20:00:00+00:00",
+          "bytes": 689474,
+          "sha256": "fcfddad6de2130339ce6bcbdad13fddd450356a7afecff2d2c71af98ddc2a40e"
+        },
+        "1d": {
+          "bars": 3666,
+          "start": "2013-05-22 00:00:00+00:00",
+          "end": "2025-12-31 00:00:00+00:00",
+          "bytes": 146965,
+          "sha256": "241179ee2624880f0950a13c0e63e6a65c20b9f1f8c4d514a7149800f99b0a5e"
+        }
+      },
+      "quarantined_sources": {}
+    },
+    {
+      "symbol": "NZDUSD",
+      "status": "complete",
+      "coverage_status": "20_years",
+      "volume_kind": "mixed_unavailable",
+      "sources": {
+        "forexsb": 94299,
+        "histdata": 30310
+      },
+      "timeframes": {
+        "1h": {
+          "bars": 124609,
+          "start": "2006-01-03 00:00:00+00:00",
+          "end": "2025-12-31 21:00:00+00:00",
+          "bytes": 2708944,
+          "sha256": "9eb89312f4b459f329ef4c834cd6514decced17a0ae95b6753f1e5789a1ae34e"
+        },
+        "4h": {
+          "bars": 32202,
+          "start": "2006-01-03 00:00:00+00:00",
+          "end": "2025-12-31 20:00:00+00:00",
+          "bytes": 926202,
+          "sha256": "bb17db2742a70f11fbc19b6a29eab4575069c87921792f63556c8c7ed8b654c7"
+        },
+        "1d": {
+          "bars": 6244,
+          "start": "2006-01-03 00:00:00+00:00",
+          "end": "2025-12-31 00:00:00+00:00",
+          "bytes": 241102,
+          "sha256": "f26093343512c77e8a26de7027f99c9907af04c8909a6de9151f6ab79019304e"
+        }
+      },
+      "quarantined_sources": {}
+    },
+    {
+      "symbol": "SPXUSD",
+      "status": "complete",
+      "coverage_status": "shorter_history",
+      "volume_kind": "provider_quote_volume",
+      "sources": {
+        "dukascopy": 50754,
+        "forexsb": 16627
+      },
+      "timeframes": {
+        "1h": {
+          "bars": 67381,
+          "start": "2013-05-22 15:00:00+00:00",
+          "end": "2025-12-31 21:00:00+00:00",
+          "bytes": 2336484,
+          "sha256": "5a21926491f2d465babc18484df0c6b73515726e73d8149af9d46cefe733b06f"
+        },
+        "4h": {
+          "bars": 18845,
+          "start": "2013-05-22 12:00:00+00:00",
+          "end": "2025-12-31 20:00:00+00:00",
+          "bytes": 658604,
+          "sha256": "3d511f0c7a02bcf8df988e6c55e526b891c894387651d7807688d53dcb93c37c"
+        },
+        "1d": {
+          "bars": 3656,
+          "start": "2013-05-22 00:00:00+00:00",
+          "end": "2025-12-31 00:00:00+00:00",
+          "bytes": 139029,
+          "sha256": "1228e9d4f3f1f73caff5fa7a53fffbf7f90336bc14171a3e0b1544698045f621"
+        }
+      },
+      "quarantined_sources": {}
+    },
+    {
+      "symbol": "US30",
+      "status": "complete",
+      "coverage_status": "shorter_history",
+      "volume_kind": "provider_quote_volume",
+      "sources": {
+        "dukascopy": 50727,
+        "forexsb": 16977
+      },
+      "timeframes": {
+        "1h": {
+          "bars": 67704,
+          "start": "2013-05-22 14:00:00+00:00",
+          "end": "2025-12-31 21:00:00+00:00",
+          "bytes": 2526119,
+          "sha256": "d97e2bfc7004c564f4b6c8297215cf57df403e1baa6b03789af19b146091cc05"
+        },
+        "4h": {
+          "bars": 18957,
+          "start": "2013-05-22 12:00:00+00:00",
+          "end": "2025-12-31 20:00:00+00:00",
+          "bytes": 678493,
+          "sha256": "067917a0a50322dcdbbdbfd8f4bf3128e566cdbf32a681f4dc84968e71ebc084"
+        },
+        "1d": {
+          "bars": 3727,
+          "start": "2013-05-22 00:00:00+00:00",
+          "end": "2025-12-31 00:00:00+00:00",
+          "bytes": 140612,
+          "sha256": "f1513f96e431db927c69873dd9f8a885908e5fe11aec38aea61dcc1dd3fa72cc"
+        }
+      },
+      "quarantined_sources": {}
+    },
+    {
+      "symbol": "USDCAD",
+      "status": "complete",
+      "coverage_status": "20_years",
+      "volume_kind": "mixed_unavailable",
+      "sources": {
+        "dukascopy": 56848,
+        "forexsb": 37452,
+        "histdata": 30336
+      },
+      "timeframes": {
+        "1h": {
+          "bars": 124636,
+          "start": "2006-01-03 00:00:00+00:00",
+          "end": "2025-12-31 21:00:00+00:00",
+          "bytes": 3241423,
+          "sha256": "217ecc274d746d16501cda00998e28f2fa5f204e2c000388f09643270e6c9abb"
+        },
+        "4h": {
+          "bars": 32207,
+          "start": "2006-01-03 00:00:00+00:00",
+          "end": "2025-12-31 20:00:00+00:00",
+          "bytes": 1029702,
+          "sha256": "e8e79f19c6ae87772e4d7519f3f60bb2563325e9b469aa8e51a46957c688137b"
+        },
+        "1d": {
+          "bars": 6248,
+          "start": "2006-01-03 00:00:00+00:00",
+          "end": "2025-12-31 00:00:00+00:00",
+          "bytes": 259307,
+          "sha256": "777236b9c7641c600760b770a714b230bd06f79dbfbca2cc914af13ef64a915e"
+        }
+      },
+      "quarantined_sources": {}
+    },
+    {
+      "symbol": "USDCHF",
+      "status": "complete",
+      "coverage_status": "20_years",
+      "volume_kind": "mixed_unavailable",
+      "sources": {
+        "forexsb": 94300,
+        "histdata": 30318
+      },
+      "timeframes": {
+        "1h": {
+          "bars": 124618,
+          "start": "2006-01-03 00:00:00+00:00",
+          "end": "2025-12-31 21:00:00+00:00",
+          "bytes": 2631415,
+          "sha256": "87fd50dfbaa1fff91224af456bfdda73d9543533bc64fecc81c1e039ff16d5f8"
+        },
+        "4h": {
+          "bars": 32201,
+          "start": "2006-01-03 00:00:00+00:00",
+          "end": "2025-12-31 20:00:00+00:00",
+          "bytes": 955073,
+          "sha256": "8090c86772129e15ff1f5c483bfc2086eb4d96564104af5df63ba5760c247492"
+        },
+        "1d": {
+          "bars": 6246,
+          "start": "2006-01-03 00:00:00+00:00",
+          "end": "2025-12-31 00:00:00+00:00",
+          "bytes": 242417,
+          "sha256": "d2ea36ce93bc3bf07efeeef1f915e85dd6943f987e8bdab838647ade527301b5"
+        }
+      },
+      "quarantined_sources": {}
+    },
+    {
+      "symbol": "USDJPY",
+      "status": "complete",
+      "coverage_status": "20_years",
+      "volume_kind": "mixed_unavailable",
+      "sources": {
+        "dukascopy": 56849,
+        "forexsb": 37447,
+        "histdata": 30332
+      },
+      "timeframes": {
+        "1h": {
+          "bars": 124628,
+          "start": "2006-01-03 00:00:00+00:00",
+          "end": "2025-12-31 21:00:00+00:00",
+          "bytes": 2991339,
+          "sha256": "d682f93f54573c4ff016d0b5508fe6e2c690bd317111b08d7ce7f9d1823b7a03"
+        },
+        "4h": {
+          "bars": 32206,
+          "start": "2006-01-03 00:00:00+00:00",
+          "end": "2025-12-31 20:00:00+00:00",
+          "bytes": 891403,
+          "sha256": "e36a84320b67835d15c7593c06daba4b4d4cab647d6ee8a08e94ae06bc24bcf8"
+        },
+        "1d": {
+          "bars": 6248,
+          "start": "2006-01-03 00:00:00+00:00",
+          "end": "2025-12-31 00:00:00+00:00",
+          "bytes": 198964,
+          "sha256": "b7136cf4bd8b4ae5eff2e08048cc05c23c160eb298a5e4ed7c9f0749fab771db"
+        }
+      },
+      "quarantined_sources": {}
+    },
+    {
+      "symbol": "XAGUSD",
+      "status": "complete",
+      "coverage_status": "shorter_history",
+      "volume_kind": "provider_quote_volume",
+      "sources": {
+        "forexsb": 88090
+      },
+      "timeframes": {
+        "1h": {
+          "bars": 88090,
+          "start": "2011-02-03 08:00:00+00:00",
+          "end": "2025-12-31 21:00:00+00:00",
+          "bytes": 1828553,
+          "sha256": "a7960538a3303af2629e146e34fa5abe834319c38539a2885f7bc3b83eb0bed8"
+        },
+        "4h": {
+          "bars": 23734,
+          "start": "2011-02-03 08:00:00+00:00",
+          "end": "2025-12-31 20:00:00+00:00",
+          "bytes": 592354,
+          "sha256": "43d10b50267e24d95f7d18e4eb977f5c12e667a3c772f0795481696d032f1b78"
+        },
+        "1d": {
+          "bars": 4622,
+          "start": "2011-02-03 00:00:00+00:00",
+          "end": "2025-12-31 00:00:00+00:00",
+          "bytes": 138494,
+          "sha256": "5e22a7967e6583891fbe4892ce4859f250d9943d521b9c38c67c839636283d47"
+        }
+      },
+      "quarantined_sources": {
+        "histdata": {
+          "overlap": 10781,
+          "median_close_difference_bps": 11.069870417400036,
+          "p99_close_difference_bps": 189.19202014227506,
+          "status": "review"
+        }
+      }
+    },
+    {
+      "symbol": "XAUUSD",
+      "status": "complete",
+      "coverage_status": "shorter_history",
+      "volume_kind": "mixed_unavailable",
+      "sources": {
+        "dukascopy": 53912,
+        "forexsb": 41012,
+        "histdata": 5930
+      },
+      "timeframes": {
+        "1h": {
+          "bars": 100854,
+          "start": "2009-03-15 22:00:00+00:00",
+          "end": "2025-12-31 21:00:00+00:00",
+          "bytes": 3238734,
+          "sha256": "0b28dbe8c52c6373046023095386d3ba502b4c3c7fc6f2395eb35f07886d9715"
+        },
+        "4h": {
+          "bars": 26892,
+          "start": "2009-03-15 20:00:00+00:00",
+          "end": "2025-12-31 20:00:00+00:00",
+          "bytes": 867188,
+          "sha256": "483a818ec407afc4d9bdc234e7518447109bb904ae6ae364ebf4999603689318"
+        },
+        "1d": {
+          "bars": 5227,
+          "start": "2009-03-15 00:00:00+00:00",
+          "end": "2025-12-31 00:00:00+00:00",
+          "bytes": 180575,
+          "sha256": "330eb08f9396337e2193a9bc923ebf6f98c55bf53b825870a36409f914450d82"
+        }
+      },
+      "quarantined_sources": {}
+    }
+  ],
+  "timeframes": [
+    "1h",
+    "4h",
+    "1d"
+  ],
+  "active_parquet_bytes": 66171342
+}

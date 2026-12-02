@@ -342,6 +342,14 @@ class MT5Worker:
                 raise RuntimeError('Sin historial HTF cerrado suficiente')
             hb, hs = self.signals.generate_signal_arrays(higher, strategy)
             buy, sell = buy and bool(hb[-1]), sell and bool(hs[-1])
+        evaluated_bar = bars.index[-1].isoformat()
+        if runtime.setdefault('evaluations', {}).get(str(index)) != evaluated_bar:
+            from backend.execution_contract import TIMING
+            store.put('evaluation', f'{deployment["id"]}:{index}', dict(deployment=deployment['id'],
+                name=strategy.name,symbol=symbol,timeframe=strategy.timeframe,signal_timing=TIMING,
+                last_closed_bar=evaluated_bar,decision_at=(bars.index[-1]+pd.Timedelta(seconds=TF_SECONDS[strategy.timeframe])).isoformat(),
+                buy=buy,sell=sell,status='SIGNAL' if buy or sell else 'WAITING_SIGNAL',checked_at=time.time()))
+            runtime['evaluations'][str(index)] = evaluated_bar
         atr = float((indicator_engine.atr_smoothed(bars,14,50) if strategy.exit_mode == 'ATR_SMOOTHED' else indicator_engine.atr(bars,14)).iloc[-1])
         if not math.isfinite(atr) or atr <= 0:
             raise RuntimeError('ATR no disponible')

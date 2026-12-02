@@ -326,6 +326,9 @@ class Backtester:
     # SIGNAL ARRAYS (sessions, direction, time rules)
     # ------------------------------------------------------------------
     def generate_signal_arrays(self, df: pd.DataFrame, strategy: Strategy) -> Tuple[np.ndarray, np.ndarray]:
+        if df.attrs.get('dataset', {}).get('volume_kind') == 'mixed_unavailable':
+            if any(name in ('MFI','OBV','VOLUME','VOLUME_SMA','CMF','VWAP') for name in strategy.get_used_indicators()):
+                raise ValueError('Este tramo de HistData no tiene volumen fiable; usa reglas de precio o una fuente con volumen.')
         n = len(df)
         buy_signals = np.ones(n, dtype=bool) if strategy.buy_conditions else np.zeros(n, dtype=bool)
         for cond in strategy.buy_conditions:
@@ -461,15 +464,9 @@ class Backtester:
         mtf_tf = getattr(strategy, "mtf_timeframe", None)
         if mtf_tf and htf_df is not None and len(htf_df) >= 2:
             h_buy, h_sell = self.generate_signal_arrays(htf_df, strategy)
-            h_idx = htf_df.index
-            h_dur = h_idx.to_series().diff().median()
-            if pd.isna(h_dur) or h_dur <= pd.Timedelta(0):
-                h_dur = pd.Timedelta(minutes=1)
-            pos = h_idx.searchsorted(df.index - h_dur, side="right") - 1
-            valid = pos >= 0
-            pos_c = np.clip(pos, 0, None)
-            h_buy_al = np.where(valid, h_buy[pos_c], False)
-            h_sell_al = np.where(valid, h_sell[pos_c], False)
+            from backend.execution_contract import align_higher_signals
+            h_buy_al, h_sell_al = align_higher_signals(df.index, strategy.timeframe,
+                htf_df.index, mtf_tf, h_buy, h_sell)
             buy_signals = buy_signals & h_buy_al
             sell_signals = sell_signals & h_sell_al
 

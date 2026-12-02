@@ -296,11 +296,15 @@ class MFPApiConnector:
         notional_usd: float,
         stop_pts: float,
         client_order_id: str = "",
+        take_profit_distance: Optional[float] = None,
     ) -> dict[str, Any]:
+        take_distance = stop_pts if take_profit_distance is None else take_profit_distance
+        if not math.isfinite(take_distance) or take_distance <= 0:
+            raise ValueError('Distancia TP inválida.')
         if cfg.mode == "dry_run":
             entry = self._sim_price
             sl = round(entry - stop_pts if side == "buy" else entry + stop_pts, 1)
-            tp = round(entry + stop_pts if side == "buy" else entry - stop_pts, 1)
+            tp = round(entry + take_distance if side == "buy" else entry - take_distance, 1)
             return {"ok": True, "ref": f"SIM-MFP-{side.upper()}", "entry": entry, "sl": sl, "tp": tp}
 
         if cfg.mode == "hybrid_mt5_live":
@@ -349,7 +353,7 @@ class MFPApiConnector:
         if tick <= 0:
             raise RuntimeError('Tick de precio MFP inválido.')
         sl = float((Decimal(str(entry - stop_pts if side == 'buy' else entry + stop_pts)) / tick).to_integral_value(rounding=ROUND_FLOOR) * tick)
-        tp = float((Decimal(str(entry + stop_pts if side == 'buy' else entry - stop_pts)) / tick).to_integral_value(rounding=ROUND_FLOOR) * tick)
+        tp = float((Decimal(str(entry + take_distance if side == 'buy' else entry - take_distance)) / tick).to_integral_value(rounding=ROUND_FLOOR) * tick)
         if sl <= 0 or tp <= 0:
             raise RuntimeError('Los niveles SL/TP MFP deben ser positivos.')
 

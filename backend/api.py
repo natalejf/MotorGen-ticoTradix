@@ -181,6 +181,32 @@ def history_status():
             status['status'] = 'interrupted'
     return status
 
+@app.get('/api/history/package/status')
+def package_status():
+    from backend.historical_data import ROOT
+    progress=ROOT/'stratix_package'/'progress.json'
+    return json.loads(progress.read_text(encoding='utf-8')) if progress.exists() else {'status':'idle','completed':0,'total':0,'errors':[]}
+
+@app.post('/api/history/package/build')
+def build_package(req: UpdateDataRequest):
+    from backend.market_package import SYMBOLS
+    from backend.historical_data import ROOT
+    import subprocess
+    import sys
+    if req.symbol and req.symbol not in SYMBOLS:
+        raise HTTPException(400,'Símbolo no disponible en el paquete.')
+    status=package_status()
+    if status.get('status')=='running':
+        return {'started':False,'status':status}
+    directory=ROOT/'stratix_package';directory.mkdir(parents=True,exist_ok=True)
+    args=[sys.executable,'-u','-m','backend.market_package']
+    if req.symbol:
+        args.extend(['--symbols',req.symbol])
+    with (directory/'download.log').open('ab') as log:
+        subprocess.Popen(args,cwd=Path(__file__).resolve().parents[1],stdin=subprocess.DEVNULL,
+            stdout=log,stderr=log,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+    return {'started':True}
+
 @app.post('/api/history/update')
 def history_update(req: UpdateDataRequest):
     status = history_status()

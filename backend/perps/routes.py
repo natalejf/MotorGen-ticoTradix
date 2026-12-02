@@ -9,6 +9,7 @@ from backend.perps.models import PlanConfig, TradeDirection
 from backend.perps.safe_service import SafeCopierService
 from backend.perps.roadmap_engine import compute_full_roadmap
 from backend.perps.connections import ConnectionInput
+from backend.perps.algorithms import AssignmentRequest
 
 
 class Execute(BaseModel):
@@ -70,6 +71,31 @@ def install_perps_routes(app, state_path=None):
         await control(request)
         return {'connections': get_service().connection_store.listing()}
 
+    @router.get('/algorithms')
+    async def algorithms(request: Request):
+        await control(request)
+        manager=get_service().algorithms
+        return {'assignments':manager.listing(),'strategies':manager.catalogue(),
+                'connections':[r for r in get_service().connection_store.listing() if r['provider']=='mfp']}
+
+    @router.post('/algorithms')
+    async def create_algorithm(request: Request,req: AssignmentRequest):
+        async def action(svc):
+            return svc.algorithms.create(req)
+        return await invoke(request,action)
+
+    @router.post('/algorithms/{key}/analyze')
+    async def analyze_algorithm(request: Request,key: str):
+        return await invoke(request,lambda svc:svc.algorithms.analyze(key))
+
+    @router.post('/algorithms/{key}/toggle')
+    async def toggle_algorithm(request: Request,key: str,req: Toggle):
+        return await invoke(request,lambda svc:svc.algorithms.toggle(key,req.enabled))
+
+    @router.post('/algorithms/{key}/reconcile')
+    async def reconcile_algorithm(request: Request,key: str):
+        return await invoke(request,lambda svc:svc.algorithms.reconcile(key))
+
     @router.post('/connections')
     async def create_connection(request: Request, req: ConnectionInput):
         async def action(svc):
@@ -85,6 +111,8 @@ def install_perps_routes(app, state_path=None):
         async def action(svc):
             if svc.progress.active_pair or svc.config.autopilot_enabled:
                 raise RuntimeError('Pausa el controlador y cierra su par antes de editar conexiones.')
+            if any(r['connection_id']==cid and (r['enabled'] or r['position'] or r['journal']) for r in svc.algorithms.records.values()):
+                raise RuntimeError('Esta conexión está reservada por un algoritmo Perps. Pausa sus entradas y resuelve su posición antes de editarla.')
             return svc.connection_store.upsert(req, cid)
         return await invoke(request, action)
 

@@ -496,7 +496,8 @@ def simulate_backtest_numba(
             month_loss_locked = False
             month_gain_locked = False
 
-        raw_atr = atr_series[i]
+        # Decisions at bar open cannot know this bar's eventual high/low/close.
+        raw_atr = atr_series[i - 1]
         cur_atr = raw_atr if (not math.isnan(raw_atr) and raw_atr > min_atr) else min_atr
 
         # ----------------------------------------------------
@@ -583,7 +584,7 @@ def simulate_backtest_numba(
                                 t_sl = t_entry_price + (spread * 0.5)
                                 t_be_activated = True
                         if exit_code == EXIT_STRUCTURE_SWING and has_swing:
-                            new_sl = swing_lo[i]
+                            new_sl = swing_lo[i - 1]
                             if new_sl > t_sl and new_sl < t_entry_price:
                                 t_sl = new_sl
                         elif exit_code == EXIT_TIME_EXIT and t_bars_held >= max_bars:
@@ -651,7 +652,7 @@ def simulate_backtest_numba(
                                 t_sl = t_entry_price - (spread * 0.5)
                                 t_be_activated = True
                         if exit_code == EXIT_STRUCTURE_SWING and has_swing:
-                            new_sl = swing_hi[i]
+                            new_sl = swing_hi[i - 1]
                             if new_sl < t_sl and new_sl > t_entry_price:
                                 t_sl = new_sl
                         elif exit_code == EXIT_TIME_EXIT and t_bars_held >= max_bars:

@@ -64,6 +64,9 @@ class DataManager:
 
     def get_file_path(self, symbol: str, timeframe: str, source: Optional[str] = None) -> str:
         if symbol in INSTRUMENTS and timeframe in ('1h', '4h', '1d'):
+            package = self.archive.metadata(symbol, 'stratix_package')
+            if source == 'stratix_package' or (source is None and package and package['status'] == 'complete'):
+                return str(self.archive.path(symbol, timeframe, 'stratix_package'))
             meta = self.archive.metadata(symbol)
             if source in ('dukascopy', 'bitstamp') or (source is None and meta and meta['status'] == 'complete'):
                 return str(self.archive.path(symbol, timeframe, source))
@@ -250,7 +253,7 @@ class DataManager:
             return self.memory_cache[cache_key]
 
         if not os.path.exists(fpath):
-            if source in ('dukascopy', 'bitstamp'):
+            if source in ('dukascopy', 'bitstamp', 'stratix_package'):
                 raise FileNotFoundError(f'Dataset not downloaded: {symbol}/{timeframe}/{source}')
             # Try to download if missing
             if source == 'yahoo' and symbol in INSTRUMENTS and self.archive.metadata(symbol):
@@ -261,8 +264,8 @@ class DataManager:
             raise FileNotFoundError(f"Data not found for {symbol} ({timeframe})")
 
         df = pd.read_parquet(fpath)
-        actual_source = source or ('yahoo' if os.path.dirname(fpath) == self.data_dir else source_for(symbol))
-        meta = self.archive.metadata(symbol) if actual_source != 'yahoo' else None
+        actual_source = source or ('yahoo' if os.path.dirname(fpath) == self.data_dir else 'stratix_package' if 'stratix_package' in Path(fpath).parts else source_for(symbol))
+        meta = self.archive.metadata(symbol, actual_source) if actual_source != 'yahoo' else None
         if meta and meta['status'] != 'complete':
             raise ValueError(f'Incomplete historical import for {symbol}: {meta["missing_months"]}')
         df.attrs['data_source'] = actual_source
@@ -302,12 +305,13 @@ class DataManager:
                 "digits": meta["digits"],
                 "timeframes": {}
             }
-            archive_meta = self.archive.metadata(sym)
+            package = self.archive.metadata(sym, 'stratix_package')
+            archive_meta = package if package and package['status'] == 'complete' else self.archive.metadata(sym)
             active = archive_meta and archive_meta['status'] == 'complete'
-            sym_info['source'] = source_for(sym) if active else 'yahoo'
+            sym_info['source'] = archive_meta.get('source', source_for(sym)) if active else 'yahoo'
             sym_info['history'] = archive_meta
             if active:
-                sym_info['name'] = archive_meta['description']
+                sym_info['name'] = archive_meta.get('description', meta['name'])
                 sym_info['point_value'] = archive_meta.get('point_value', meta['point_value'])
             for tf in SUPPORTED_TIMEFRAMES:
                 p = self.get_file_path(sym, tf)

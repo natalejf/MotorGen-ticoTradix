@@ -18,6 +18,7 @@ import requests
 from contextlib import contextmanager
 
 import pandas as pd
+import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent / 'data' / 'history'
 COLUMNS = ['Open', 'High', 'Low', 'Close', 'Volume']
@@ -33,6 +34,13 @@ INSTRUMENTS = {
     'USDJPY': ('USDJPY', 1000, 'USD / JPY'),
     'AUDUSD': ('AUDUSD', 100000, 'AUD / USD'),
     'GBPUSD': ('GBPUSD', 100000, 'GBP / USD'),
+    'USDCHF': ('USDCHF', 100000, 'USD / CHF'),
+    'NZDUSD': ('NZDUSD', 100000, 'NZD / USD'),
+    'EURJPY': ('EURJPY', 1000, 'EUR / JPY'),
+    'GBPJPY': ('GBPJPY', 1000, 'GBP / JPY'),
+    'EURGBP': ('EURGBP', 100000, 'EUR / GBP'),
+    'AUDJPY': ('AUDJPY', 1000, 'AUD / JPY'),
+    'XAGUSD': ('XAGUSD', 1000, 'Spot silver / USD'),
     'US30': ('USA30IDXUSD', 1000, 'Dow Jones 30 index CFD'),
     'SPXUSD': ('USA500IDXUSD', 1000, 'S&P 500 index CFD'),
     'BTCUSD': ('btcusd', 1, 'Bitcoin / USD spot, Bitstamp'),
@@ -152,7 +160,7 @@ def validate(frame):
         raise ValueError('No active hourly bars')
     if not frame.index.is_monotonic_increasing or frame.index.has_duplicates:
         raise ValueError('Unsorted or duplicate timestamps')
-    if frame[COLUMNS].isna().any().any() or (frame.Volume < 0).any():
+    if not np.isfinite(frame[COLUMNS].to_numpy(dtype=float)).all() or (frame.Volume < 0).any():
         raise ValueError('Invalid OHLCV values')
     if (frame.Low > frame[['Open', 'Close', 'High']].min(axis=1)).any() or \
        (frame.High < frame[['Open', 'Close', 'Low']].max(axis=1)).any() or (frame.Low <= 0).any():
@@ -175,12 +183,12 @@ class HistoricalArchive:
 
     def path(self, symbol, timeframe, source=None):
         source = source or source_for(symbol)
-        if source not in ('dukascopy', 'bitstamp') or symbol not in INSTRUMENTS or timeframe not in ('1h', '4h', '1d'):
+        if source not in ('dukascopy', 'bitstamp', 'stratix_package') or symbol not in INSTRUMENTS or timeframe not in ('1h', '4h', '1d'):
             raise ValueError('Unsupported historical dataset')
         return self.root / source / symbol / f'{timeframe}.parquet'
 
-    def metadata(self, symbol):
-        path = self.path(symbol, '1h').parent / 'manifest.json'
+    def metadata(self, symbol, source=None):
+        path = self.path(symbol, '1h', source).parent / 'manifest.json'
         try:
             return json.loads(path.read_text(encoding='utf-8'))
         except FileNotFoundError:

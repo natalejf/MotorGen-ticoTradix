@@ -4,9 +4,9 @@
   let timer;
   const dialog = document.createElement('dialog');
   dialog.className = 'history-dialog';
-  dialog.innerHTML = `<div class="history-head"><div><h2>Datos históricos</h2><p>Base de diez años · H1, H4 y D1 · almacenamiento local comprimido</p></div><button class="btn-secondary" id="history-close">Cerrar</button></div>
-    <div class="history-body"><p>Forex, oro e índices: Dukascopy BID. BTC/USD: Bitstamp. H4 y D1 se agregan desde H1 con cortes UTC; no son necesariamente las velas diarias de tu bróker. Los índices son CFD, no contratos de futuros.</p>
-    <div class="history-toolbar"><button class="btn-primary" id="history-update">Actualizar / reanudar base</button><span id="history-progress" role="status" aria-live="polite"></span></div>
+  dialog.innerHTML = `<div class="history-head"><div><h2>Datos históricos</h2><p>Paquete multifuente · objetivo 20 años · H1, H4 y D1 · almacenamiento local comprimido</p></div><button class="btn-secondary" id="history-close">Cerrar</button></div>
+    <div class="history-body"><p>Forex: paquete validado Dukascopy / ForexSB / HistData; cobertura real por activo. Oro e índices: fuentes disponibles BID. BTC/USD: Bitstamp. H4 y D1 se agregan desde H1 con cortes UTC; no son necesariamente las velas diarias de tu bróker. Los índices son CFD, no contratos de futuros.</p>
+    <div class="history-toolbar"><button class="btn-primary" id="history-update">Preparar / reanudar paquete 20 años</button><span id="history-progress" role="status" aria-live="polite"></span></div>
     <progress id="history-meter" max="1" value="0"></progress><div class="history-table-wrap"><table><thead><tr><th>Activo / fuente</th><th>H1</th><th>H4</th><th>D1</th><th>Espacio</th><th>Estado</th></tr></thead><tbody id="history-rows"></tbody></table></div>
     <p class="history-footnote">Las actualizaciones reutilizan meses guardados y renuevan los recientes. Los meses ausentes se informan; una importación incompleta no reemplaza la base activa. M30, si se utiliza, conserva su histórico independiente de Yahoo.</p><details id="history-errors-box" hidden><summary>Detalles de descarga</summary><pre id="history-errors"></pre></details></div>`;
   document.body.appendChild(dialog);
@@ -17,7 +17,7 @@
   dialog.addEventListener('click', event => { if (event.target === dialog) close(); });
   async function refresh() {
     try {
-      const responses = await Promise.all([fetch('/api/symbols'), fetch('/api/history/status')]);
+      const responses = await Promise.all([fetch('/api/symbols'), fetch('/api/history/package/status')]);
       if (responses.some(r => !r.ok)) throw new Error('No se pudo consultar la base histórica');
       const [symbols, job] = await Promise.all(responses.map(r => r.json()));
       $('history-rows').innerHTML = symbols.map(symbol => {
@@ -27,7 +27,7 @@
           return `<td>${info ? `${Number(info.bars).toLocaleString()} velas<small>${escape(info.start.slice(0,10))} → ${escape(info.end.slice(0,10))}</small>` : 'Pendiente'}</td>`;
         }).join('');
         const size = Object.values(meta?.timeframes || {}).reduce((sum, tf) => sum + (tf.bytes || 0), 0);
-        return `<tr><td><strong>${escape(symbol.symbol)}</strong><small>${escape(meta?.source || (symbol.symbol === 'BTCUSD' ? 'bitstamp' : 'dukascopy'))}</small></td>${cells}<td>${size ? (size/1048576).toFixed(2)+' MB' : '—'}</td><td>${meta?.status === 'complete' ? '<span class="history-ok">Disponible</span>' : meta ? `Incompleto: ${meta.missing_months.length} meses` : 'Pendiente'}</td></tr>`;
+        return `<tr><td><strong>${escape(symbol.symbol)}</strong><small>${escape(meta?.source || (symbol.symbol === 'BTCUSD' ? 'bitstamp' : 'dukascopy'))}</small></td>${cells}<td>${size ? (size/1048576).toFixed(2)+' MB' : '—'}</td><td>${meta?.status === 'complete' ? '<span class="history-ok">Disponible</span>'+ (meta.coverage_status==='shorter_history'?'<small>Cobertura menor a 20 años</small>':'') : meta ? `Incompleto: ${meta.missing_months.length} meses` : 'Pendiente'}</td></tr>`;
       }).join('');
       const running = job.status === 'running';
       $('history-update').disabled = running;
@@ -44,7 +44,7 @@
   $('history-update').onclick = async () => {
     $('history-update').disabled = true;
     try {
-      const response = await fetch('/api/history/update', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'});
+      const response = await fetch('/api/history/package/build', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'});
       if (!response.ok) throw new Error('No se pudo iniciar la actualización');
       await refresh();
     } catch (error) { $('history-progress').textContent = error.message; $('history-update').disabled = false; }

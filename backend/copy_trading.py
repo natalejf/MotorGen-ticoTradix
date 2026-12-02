@@ -502,6 +502,7 @@ def install_copy_routes(app):
             with connect() as db:
                 events=[dict(r) for r in db.execute('SELECT created,message FROM events WHERE deployment=? ORDER BY seq DESC LIMIT 200',(record['id'],))]
             item=dict(record,events=events)
+            item['evaluations']=[v for v in listing('evaluation') if v.get('deployment')==record['id']]
             try:view=get('execution_view',record['id'])
             except KeyError:view={}
             item['visible_started_at']=view.get('started_at',record.get('created_at'))

@@ -32,6 +32,8 @@ class SafeCopierService(CopierService):
         self._save_state()
         from backend.perps.connections import ConnectionStore
         self.connection_store = ConnectionStore(state_path.with_name('connections.json'), self.mt5)
+        from backend.perps.algorithms import MFPAlgorithms
+        self.algorithms = MFPAlgorithms(self)
 
     def _load_state(self):
         if not self._state_path.exists():
@@ -109,6 +111,11 @@ class SafeCopierService(CopierService):
     def _guard(self):
         if self.fault or self.journal:
             raise RuntimeError(self.fault or 'Reconciliación pendiente')
+        if hasattr(self,'algorithms') and self.config.mode=='live' and self.config.mfp_account_id:
+            for record in self.algorithms.records.values():
+                if record['mode']=='live' and (record['enabled'] or record['position'] or record['journal']):
+                    if self.algorithms.config(record).mfp_account_id==self.config.mfp_account_id:
+                        raise RuntimeError('La cuenta MFP está reservada a un algoritmo directo; no se abre cobertura simultánea.')
 
     def _fail(self, message):
         self.fault = message.replace(self.config.mfp_api_key, '[oculta]') if self.config.mfp_api_key else message
@@ -364,6 +371,7 @@ class SafeCopierService(CopierService):
             try:
                 async with self.lock:
                     await self.run_autopilot_tick()
+                    await self.algorithms.tick()
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
@@ -373,3 +381,4 @@ class SafeCopierService(CopierService):
     async def stop_background_loop(self):
         await super().stop_background_loop()
         await self.mfp.disconnect()
+        await self.algorithms.close()

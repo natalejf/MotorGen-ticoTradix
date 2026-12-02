@@ -89,9 +89,9 @@ def test_failed_month_is_reported_and_not_activated(tmp_path, monkeypatch):
         manager.load_data('EURUSD', source='dukascopy')
 
 
-def test_catalogue_contains_only_requested_ten_assets():
-    assert set(dm.SUPPORTED_SYMBOLS) == {'XAUUSD','NASDAQ','BTCUSD','EURUSD','USDCAD','USDJPY','AUDUSD','GBPUSD','US30','SPXUSD'}
-    assert 'USDCHF' in dm.ALL_SYMBOLS  # old saved strategies remain readable
+def test_catalogue_contains_existing_assets_and_major_forex_expansion():
+    assert set(dm.SUPPORTED_SYMBOLS) == {'XAUUSD','NASDAQ','BTCUSD','EURUSD','USDCAD','USDJPY','AUDUSD','GBPUSD','US30','SPXUSD',
+        'USDCHF','NZDUSD','EURJPY','GBPJPY','EURGBP','AUDJPY','XAGUSD'}
 
 
 def test_missing_explicit_source_never_falls_back_to_yahoo(tmp_path, monkeypatch):

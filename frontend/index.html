@@ -244,10 +244,10 @@
                 <div>
                   <label class="block text-xs text-[#a0a0ab] mb-1">Timeframe (Temporalidad de Velas)</label>
                   <select id="select-timeframe" class="tn-select">
-                    <option value="1h" selected>H1 (1 Hora - Granularidad Alta ~17.000 barras)</option>
+                    <option value="1h" selected>H1 (1 Hora · cobertura según activo y fuente)</option>
                     <option value="30m">M30 (30 Minutos - Intradía, ~60 días)</option>
-                    <option value="4h">H4 (4 Horas - Swing Trading ~4.400 barras)</option>
-                    <option value="1d">D1 (1 Día - Posicional 5 Años)</option>
+                    <option value="4h">H4 (4 Horas · Swing Trading)</option>
+                    <option value="1d">D1 (1 Día · Posicional)</option>
                   </select>
                   <div class="mt-2">
                     <label class="block text-[10px] text-[#71717a] mb-1">Timeframes a EXPLORAR (multi-selección)</label>
@@ -2184,6 +2184,7 @@
   <link rel="stylesheet" href="perps.css?v=1.1.0">
   <script src="perps.js?v=1.1.0"></script>
   <script src="perps-connections.js?v=1.1.0"></script>
+  <script src="perps-algorithms.js?v=1.0.0"></script>
   <script src="history.js"></script>
 </body>
 </html>
