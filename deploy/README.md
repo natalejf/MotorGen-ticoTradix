@@ -26,7 +26,56 @@ El siguiente módulo será el agente Windows con emparejamiento y autorización
 por usuario. No se enrutan comandos a los terminales a través de una API pública
 sin ese protocolo. El editor de código local tampoco está publicado.
 
-## Servidor inicial
+## Planes y cupos
+
+La migración 2 agrega planes, suscripciones y un registro de consumos sin borrar
+usuarios, bibliotecas ni trabajos anteriores. Haz backup antes de actualizar;
+las búsquedas antiguas no se cobran retroactivamente. Web y workers deben usar
+la misma versión. Se conservan los planes editados al reiniciar.
+
+Admin queda exento de cupos comerciales, descanso y límites de biblioteca.
+El programa local no importa este control de suscripciones. En Cloud siguen
+vigentes las protecciones técnicas de duración, tamaño y capacidad del servidor.
+
+Planes iniciales editables desde **Planes** (no son precios ni cobros automáticos):
+
+| Plan | Período | Búsquedas | Retests | Exploración de portafolios | Simultáneos por usuario | Minutos por trabajo | Descanso |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Free | Mes | 3 | 1 | 1 | 1 | 5 | 10 min |
+| Starter | Semana | 15 | 10 | 5 | 1 | 20 | 10 min |
+| Pro | Semana | 30 | 20 | 10 | 2 | 30 | 5 min |
+| Elite | Semana | 60 | 40 | 20 | 3 | 30 | 0 min |
+
+Una búsqueda es una ejecución completa, no una generación genética ni un algoritmo
+aceptado. El retest descuenta un crédito por algoritmo seleccionado. La validación
+activada dentro de una exploración está incluida en su sesión y duración máxima.
+El crédito se reserva al enviar; se consume al iniciar. Cancelar antes de iniciar,
+un fallo del proceso o una interrupción del worker devuelve la reserva. Cancelar
+después de iniciar o alcanzar la duración máxima consume el crédito. Si un lote
+de retests devuelve resultados parciales, consume los créditos del lote completo.
+
+Semanas: lunes 00:00 UTC; meses: día 1 00:00 UTC. El consumo se asigna al período
+en que se envió el trabajo; no se acumulan créditos. Cambiar de plan no borra el
+registro de consumo. Al vencer se aplica Free; las bibliotecas existentes siguen
+visibles y editables, pero no se pueden crear elementos sobre el nuevo límite.
+Los trabajos ya iniciados conservan su duración asignada; las reservas pendientes
+se vuelven a verificar antes de arrancar. Las sesiones de cuentas deshabilitadas
+se revocan, se cancelan sus reservas y se solicita detener sus trabajos activos.
+
+Desde **Usuarios**, Admin asigna plan y vencimiento y consulta el consumo.
+Desde **Mi plan y consumo**, cada usuario ve saldo, reservas, renovación y descanso.
+La asignación es manual: todavía no hay pasarela de pagos ni facturación automática.
+
+La simultaneidad por suscripción no crea recursos físicos. `STRATIX_WORKER_SLOTS`
+admite 1–32 procesos por worker (permite configurar 10 usuarios calculando a la vez);
+ajusta también `STRATIX_WORKER_CPU_LIMIT` y `STRATIX_WORKER_MEMORY_LIMIT` después de
+medir RAM/CPU con tus históricos. El valor inicial sigue siendo 1: no habilites diez
+procesos en un VPS pequeño. Varias réplicas comparten PostgreSQL y respetan el límite
+de cada usuario. Si todos los slots están ocupados existe una espera por capacidad.
+No se ha implementado aprovisionamiento automático de máquinas de un proveedor;
+este módulo no promete diez búsquedas rápidas ni contrata servicios cloud.
+
+## Capacidad inicial
 
 Linux x86-64, Docker Engine y Docker Compose v2. Punto de partida: 4 vCPU,
 8 GB RAM; ampliar para más concurrencia. El compose limita web, base de datos
@@ -128,7 +177,7 @@ Pruebas locales:
 
 ```sh
 pip install -r requirements-cloud.txt
-python -m pytest -q test_cloud_security.py test_cloud_worker.py
+python -m pytest -q test_cloud_security.py test_cloud_worker.py test_cloud_plans.py
 ```
 
 Prueba PostgreSQL en una base **vacía y descartable**, separada de producción:

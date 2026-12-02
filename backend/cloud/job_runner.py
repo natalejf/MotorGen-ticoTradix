@@ -52,6 +52,7 @@ def run(directory):
             except Exception as exc:errors.append(dict(strategy_id=strategy['strategy']['id'],error=str(exc)[:300]))
             atomic(root/'progress.json',dict(completed=index+1,total=len(targets),results=result,errors=errors))
         atomic(root/'result.json',dict(results=result,errors=errors))
+        if errors and not result:raise RuntimeError('RETEST_FAILED')
     elif payload['kind']=='portfolio':
         from backend.portfolio import StrategyRecord
         from backend.portfolio_engine import PortfolioEngine

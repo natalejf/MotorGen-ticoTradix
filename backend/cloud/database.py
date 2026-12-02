@@ -55,8 +55,19 @@ class Database:
             if conn.postgres:conn.execute('SELECT pg_advisory_xact_lock(1948712201)')
             for sql in definitions:conn.execute(sql)
             row=conn.execute('SELECT MAX(version) AS version FROM schema_migrations').fetchone()
-            if row['version'] not in (None,1):raise RuntimeError('La versión del esquema requiere una migración compatible.')
+            if row['version'] not in (None,1,2):raise RuntimeError('La versión del esquema requiere una migración compatible.')
             conn.execute('INSERT INTO schema_migrations VALUES(1,?) ON CONFLICT(version) DO NOTHING',(time.time(),))
+            conn.execute('CREATE TABLE IF NOT EXISTS plans(id TEXT PRIMARY KEY,body TEXT NOT NULL)')
+            conn.execute('''CREATE TABLE IF NOT EXISTS subscriptions(user_id TEXT PRIMARY KEY REFERENCES users(id),
+                plan_id TEXT NOT NULL REFERENCES plans(id),expires DOUBLE PRECISION,updated DOUBLE PRECISION NOT NULL)''')
+            conn.execute('''CREATE TABLE IF NOT EXISTS job_usage(job_id TEXT PRIMARY KEY REFERENCES jobs(id),
+                user_id TEXT NOT NULL REFERENCES users(id),kind TEXT NOT NULL,units INTEGER NOT NULL,
+                created DOUBLE PRECISION NOT NULL,started DOUBLE PRECISION,ended DOUBLE PRECISION,refunded INTEGER NOT NULL DEFAULT 0)''')
+            conn.execute('CREATE INDEX IF NOT EXISTS usage_owner ON job_usage(user_id,kind,created)')
+            from backend.cloud.plans import DEFAULT_PLANS
+            for key,config in DEFAULT_PLANS.items():
+                conn.execute('INSERT INTO plans VALUES(?,?) ON CONFLICT(id) DO NOTHING',(key,config.model_dump_json()))
+            conn.execute('INSERT INTO schema_migrations VALUES(2,?) ON CONFLICT(version) DO NOTHING',(time.time(),))
 
     def audit(self,conn,actor,action,target):
         conn.execute('INSERT INTO audit VALUES(?,?,?,?,?)',(uuid.uuid4().hex,actor,action,target,time.time()))
@@ -75,6 +86,16 @@ class Database:
         body=json.dumps(value,allow_nan=False,ensure_ascii=False)
         if len(body.encode())>2_000_000:raise ValueError('Documento demasiado grande.')
         with self.connect(write=True) as conn:
+            suffix=' FOR UPDATE' if conn.postgres else ''
+            user=conn.execute('SELECT * FROM users WHERE id=?'+suffix,(owner,)).fetchone()
+            from backend.cloud.plans import Plans
+            plan=Plans(self).effective(conn,user)
+            cap=plan['config']['strategies' if kind=='strategy' else 'portfolios']
+            existing=conn.execute('SELECT id FROM documents WHERE user_id=? AND kind=? AND id=?',(owner,kind,key)).fetchone()
+            count=conn.execute('SELECT COUNT(*) AS n FROM documents WHERE user_id=? AND kind=?',(owner,kind)).fetchone()['n']
+            if not existing and cap is not None and count>=cap:
+                from fastapi import HTTPException
+                raise HTTPException(402,'Tu biblioteca alcanzó el límite del plan. Tus datos existentes se conservan.')
             conn.execute('''INSERT INTO documents VALUES(?,?,?,?,?) ON CONFLICT(user_id,kind,id)
                 DO UPDATE SET body=excluded.body,updated=excluded.updated''',(owner,kind,key,body,time.time()))
 

@@ -17,6 +17,8 @@ PASSWORD='TestOnlyPassword!2026'
 def cloud(tmp_path):
     settings=Settings('sqlite:///'+str(tmp_path/'cloud.db'),'test-secret-'+('a'*40),'http://testserver',tmp_path/'private',tmp_path/'history',False,max_job_seconds=120)
     app=create_app(settings)
+    from backend.cloud.plans import Plan
+    app.state.plans.edit('test','free',Plan(name='Test',period='month',generation=100,retest=100,portfolio=100,concurrent=3,cooldown_seconds=0,strategies=1000,portfolios=1000))
     users=[app.state.auth.create_user(f'{name}@example.com',name,PASSWORD,role,False) for name,role in [('Admin','admin'),('Alice','user'),('Bob','user')]]
     return app,users,settings
 
@@ -74,7 +76,7 @@ def test_user_data_and_jobs_are_owner_scoped(cloud):
     alice=session(app);bob=session(app,'Bob')
     assert alice.get('/api/strategies/saved').json()[0]['strategy']['name']=='Alice private'
     assert bob.get('/api/strategies/saved').json()[0]['strategy']['name']=='Bob private'
-    job=queue.submit(users[1]['id'],'retest',{'strategies':[]})
+    job=queue.submit(users[1]['id'],'retest',{'strategies':[{}]})
     assert bob.get('/api/cloud/jobs/'+job['id']).status_code==404
     assert bob.post('/api/cloud/jobs/'+job['id']+'/cancel',json={}).status_code==404
     assert not bob.get('/api/cloud/jobs').json()
@@ -100,7 +102,7 @@ def test_admin_creation_temporary_password_and_password_change(cloud):
 
 def test_last_admin_and_disabled_user_jobs(cloud):
     app,users,_=cloud;admin=session(app,'Admin');alice=session(app)
-    job=app.state.queue.submit(users[1]['id'],'retest',{'strategies':[]})
+    job=app.state.queue.submit(users[1]['id'],'retest',{'strategies':[{}]})
     assert admin.patch('/api/admin/users/'+users[0]['id'],json={'active':False}).status_code==409
     assert admin.patch('/api/admin/users/'+users[1]['id'],json={'active':False}).status_code==200
     assert alice.get('/api/auth/me').status_code==401
@@ -109,7 +111,7 @@ def test_last_admin_and_disabled_user_jobs(cloud):
 
 def test_queue_has_exclusive_claim_quota_and_crash_state(cloud):
     app,users,settings=cloud;queue=app.state.queue;owner=users[1]['id']
-    jobs=[queue.submit(owner,'retest',{'strategies':[]}) for _ in range(3)]
+    jobs=[queue.submit(owner,'retest',{'strategies':[{}]}) for _ in range(3)]
     with pytest.raises(Exception) as failure:queue.submit(owner,'retest',{})
     assert failure.value.status_code==409
     with ThreadPoolExecutor(max_workers=2) as pool:

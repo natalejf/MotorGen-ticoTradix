@@ -46,7 +46,8 @@ class Worker:
         for key,entry in list(self.running.items()):
             current=self.queue.get(entry['job']['user_id'],key)
             process=entry['process'];root=entry['root'];now=time.monotonic()
-            reason='INTERRUPTED' if self.stopping or current['state'] not in ('RUNNING','STOP_REQUESTED') else 'CANCELLED' if current['state']=='STOP_REQUESTED' else 'TIMED_OUT' if now-entry['started']>self.settings.max_job_seconds else None
+            duration=min(self.settings.max_job_seconds,entry['job']['payload'].get('_limits',{}).get('max_job_seconds',self.settings.max_job_seconds))
+            reason='INTERRUPTED' if self.stopping or current['state'] not in ('RUNNING','STOP_REQUESTED') else 'CANCELLED' if current['state']=='STOP_REQUESTED' else 'TIMED_OUT' if now-entry['started']>duration else None
             if reason and entry['stop_at'] is None:
                 (root/'STOP').touch();entry.update(stop_at=now,reason=reason)
             if entry['stop_at'] and now-entry['stop_at']>20 and process.poll() is None:

@@ -13,6 +13,7 @@ from backend.cloud.auth import Auth,COOKIE,digest,password_hash,public_user,veri
 from backend.cloud.database import Database
 from backend.cloud.queue import JobQueue
 from backend.cloud.settings import Settings
+from backend.cloud.plans import Plans,Plan
 
 FRONTEND=Path(__file__).resolve().parents[2]/'frontend'
 
@@ -59,11 +60,33 @@ class RetestRequest(BaseModel):
     strategy_ids:list[str]=Field(min_length=1,max_length=10)
 
 
+class SubscriptionEdit(BaseModel):
+    plan_id:str=Field(max_length=30)
+    expires:float|None=Field(default=None,ge=0,allow_inf_nan=False)
+
+
 def create_app(settings:Settings):
     settings.validate();db=Database(settings.database_url);db.initialize()
-    auth=Auth(db,settings);queue=JobQueue(db,settings)
+    auth=Auth(db,settings);queue=JobQueue(db,settings);plans=Plans(db)
     app=FastAPI(title='Stratix Cloud',docs_url=None,redoc_url=None,openapi_url=None)
     app.state.db=db;app.state.auth=auth;app.state.queue=queue;app.state.settings=settings
+    app.state.plans=plans
+
+    @app.get('/api/cloud/subscription')
+    def my_subscription(request:Request):return plans.snapshot(auth.user(request)['id'])
+
+    @app.get('/api/admin/plans')
+    def list_plans(request:Request):
+        auth.admin(request);return plans.listing()
+
+    @app.put('/api/admin/plans/{key}')
+    def edit_plan(key:str,req:Plan,request:Request):
+        admin=auth.admin(request);plans.edit(admin['id'],key,req);return {'ok':True}
+
+    @app.put('/api/admin/users/{key}/subscription')
+    def assign_subscription(key:str,req:SubscriptionEdit,request:Request):
+        admin=auth.admin(request)
+        return plans.assign(admin['id'],key,req.plan_id,req.expires)
 
     @app.exception_handler(ValueError)
     async def invalid_value(request,exc):
@@ -126,7 +149,8 @@ def create_app(settings:Settings):
     @app.get('/api/admin/users')
     def users(request:Request):
         auth.admin(request)
-        with db.connect() as conn:return [public_user(row) for row in conn.execute('SELECT * FROM users ORDER BY created').fetchall()]
+        with db.connect() as conn:items=[public_user(row) for row in conn.execute('SELECT * FROM users ORDER BY created').fetchall()]
+        return [dict(item,subscription=plans.snapshot(item['id'])) for item in items]
 
     @app.post('/api/admin/users')
     def new_user(req:NewUser,request:Request):
@@ -139,6 +163,7 @@ def create_app(settings:Settings):
         admin=auth.admin(request)
         if req.role is not None and req.role not in ('user','admin'):raise HTTPException(422,'Rol no válido.')
         with db.connect(write=True) as conn:
+            if conn.postgres:conn.execute('SELECT pg_advisory_xact_lock(1948712202)')
             if conn.postgres:conn.execute("SELECT id FROM users WHERE role='admin' ORDER BY id FOR UPDATE").fetchall()
             target=conn.execute('SELECT * FROM users WHERE id=?',(key,)).fetchone()
             if not target:raise HTTPException(404,'Usuario no encontrado.')
@@ -150,6 +175,7 @@ def create_app(settings:Settings):
             conn.execute('DELETE FROM sessions WHERE user_id=?',(key,))
             if not active:
                 conn.execute("UPDATE jobs SET state=CASE WHEN state='QUEUED' THEN 'CANCELLED' ELSE 'STOP_REQUESTED' END WHERE user_id=? AND state IN ('QUEUED','RUNNING')",(key,))
+                conn.execute("UPDATE job_usage SET refunded=1,ended=? WHERE user_id=? AND started IS NULL AND job_id IN (SELECT id FROM jobs WHERE state='CANCELLED')",(time.time(),key))
             db.audit(conn,admin['id'],'user.update',key)
         return {'ok':True}
 

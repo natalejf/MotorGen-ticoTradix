@@ -71,8 +71,8 @@ services:
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
     pids_limit: 128
-    mem_limit: 4096m
-    cpus: '2.0'
+    mem_limit: ${STRATIX_WORKER_MEMORY_LIMIT:-4096m}
+    cpus: '${STRATIX_WORKER_CPU_LIMIT:-2.0}'
     stop_grace_period: 45s
 volumes:
   postgres_data:

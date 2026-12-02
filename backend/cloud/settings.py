@@ -28,7 +28,7 @@ class Settings:
         if self.production:
             password=urlsplit(self.database_url).password or ''
             if len(password)<24 or 'CHANGE_ME' in password:raise ValueError('Configura una contraseña PostgreSQL aleatoria de al menos 24 caracteres.')
-        if not 1<=self.worker_slots<=8 or not 30<=self.max_job_seconds<=86400:
+        if not 1<=self.worker_slots<=32 or not 30<=self.max_job_seconds<=86400:
             raise ValueError('Límites de workers/duración no válidos.')
         if not 1<=self.max_queued_per_user<=20 or not 300<=self.session_seconds<=86400:
             raise ValueError('Límites de cola/sesión no válidos.')
