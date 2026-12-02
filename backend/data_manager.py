@@ -13,7 +13,7 @@ from backend.historical_data import historical_archive, HistoricalArchive, INSTR
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-DATA_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "data"))
+DATA_DIR = os.path.abspath(os.getenv('STRATIX_MARKET_CACHE',os.path.join(os.path.dirname(__file__), '..', 'data')))
 
 SUPPORTED_SYMBOLS = {
     "XAUUSD": {"ticker": "GC=F", "name": "Gold / US Dollar", "category": "Commodities", "pip_size": 0.1, "point_value": 100.0, "default_spread": 0.25, "digits": 2},

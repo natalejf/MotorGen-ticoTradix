@@ -1,0 +1,142 @@
+# Stratix Cloud: laboratorio multiusuario
+
+Esta es una entrada nueva: `backend.cloud.asgi:app`. La aplicación local
+`backend.api:app` sigue existiendo para los terminales Windows. **No publiques
+el puerto de la API local:** expone controles pensados para un único equipo.
+Cloud no monta esas rutas ni importa sus licencias, claves o cuentas.
+
+## Qué incluye
+
+- Acceso por correo y contraseña, hash Argon2id, cookie HttpOnly/SameSite y
+  Secure en producción, CSRF, origen/Host permitidos y revocación de sesiones.
+- Admin/Usuario; el administrador crea accesos, entrega una clave temporal,
+  cambia roles, restablece contraseñas y deshabilita cuentas. La contraseña
+  temporal exige cambio. No hay registro público ni envío de correos automático.
+- Biblioteca y portafolios aislados por `user_id` en cada consulta de datos.
+- Cola PostgreSQL persistente. Los workers reclaman filas con `SKIP LOCKED`.
+  Cada trabajo se ejecuta en su propio proceso; no se comparte el singleton
+  del motor entre usuarios ni se ejecuta código enviado por el navegador.
+- Generación con el mismo esquema y motor del programa local; retest de
+  robustez y exploración de portafolios en segundo plano.
+- Interfaz propia del laboratorio Cloud con la identidad visual Stratix.
+  No sustituye todavía todas las pantallas del programa Windows.
+
+La ejecución remota de MT5/NinjaTrader/MFP está **deshabilitada en esta entrada**.
+El siguiente módulo será el agente Windows con emparejamiento y autorización
+por usuario. No se enrutan comandos a los terminales a través de una API pública
+sin ese protocolo. El editor de código local tampoco está publicado.
+
+## Servidor inicial
+
+Linux x86-64, Docker Engine y Docker Compose v2. Punto de partida: 4 vCPU,
+8 GB RAM; ampliar para más concurrencia. El compose limita web, base de datos
+y worker por separado. Por defecto hay un slot de cálculo y máximo 30 minutos
+por trabajo; cada usuario puede tener hasta tres trabajos pendientes/activos.
+No se promete una cantidad fija de algoritmos por segundo: depende del histórico,
+las reglas y los validadores activados.
+
+1. Clona el repositorio en el VPS.
+2. Copia `deploy/.env.example` a `.env.cloud` en la raíz. Configura la URL HTTPS
+   exacta y dos secretos diferentes. Para evitar caracteres reservados en la URL
+   PostgreSQL, genera cada secreto con `python -c "import secrets; print(secrets.token_hex(32))"`.
+   No subas `.env.cloud` a Git ni lo pegues en un chat. Restringe sus permisos.
+3. Ejecuta:
+
+```sh
+docker compose --env-file .env.cloud -f compose.cloud.yml up -d --build
+docker compose --env-file .env.cloud -f compose.cloud.yml exec web \
+  python -m backend.cloud.cli create-admin --email TU_CORREO --name Admin
+```
+
+La contraseña inicial se solicita sin mostrarse. Entra en `/login`; luego crea
+los usuarios desde el panel. Cloud no reutiliza la licencia Admin del programa
+local ni tiene una contraseña predeterminada.
+
+Si pierdes el acceso del único administrador, entra por SSH al servidor y ejecuta
+`docker compose --env-file .env.cloud -f compose.cloud.yml exec web python -m backend.cloud.cli reset-password --email TU_CORREO`.
+La consola solicita una contraseña temporal sin mostrarla, revoca las sesiones
+y obliga a cambiarla al iniciar sesión. No hay una ruta pública de recuperación.
+
+4. Configura HTTPS con el proxy de Coolify o Caddy (`deploy/Caddyfile` como
+   ejemplo). El servicio escucha en el puerto interno 8000. En instalación
+   manual, el puerto publicado solo escucha en `127.0.0.1:8800`. PostgreSQL no
+   publica ningún puerto al exterior. En Coolify asigna el dominio al servicio
+   `web`, puerto 8000, y conserva los volúmenes de Postgres e históricos.
+5. Comprueba `/health/live`, `/health/ready` y el estado Worker online del panel.
+   Readiness comprueba la base de datos; el panel indica por separado si hay
+   un worker con heartbeat reciente.
+
+## Históricos
+
+El Dockerfile no incluye tus archivos privados ni los datos del PC. La generación
+exige el paquete `stratix_package`; no sustituye silenciosamente los años que
+faltan por Yahoo. Puedes transferir el paquete público ya preparado y copiarlo
+al volumen del worker:
+
+```sh
+docker compose --env-file .env.cloud -f compose.cloud.yml cp \
+  data/history/stratix_package worker:/srv/history/
+docker compose --env-file .env.cloud -f compose.cloud.yml exec --user root worker \
+  chown -R 10001:10001 /srv/history
+```
+
+Alternativa: ejecutar el importador existente dentro del contenedor worker:
+
+```sh
+docker compose --env-file .env.cloud -f compose.cloud.yml exec worker \
+  python -m backend.market_package
+```
+
+La descarga puede tardar bastante; debe hacerla el administrador. Los históricos
+son compartidos, pero las estrategias, resultados y trabajos son privados.
+No copies `data/perps`, contraseñas, la base local ni claves de terminales al
+volumen público de históricos.
+
+## Actualizaciones y trabajos activos
+
+Conecta el repositorio a Coolify y configura despliegues de commits revisados.
+La web y el worker son servicios distintos: actualizar solo la web no interrumpe
+los cálculos del worker. Si actualizas también el worker, espera a que quede libre
+o acepta la interrupción de los trabajos activos. No equivale a una ejecución
+transparente durante cualquier reinicio.
+
+La cola sobrevive a los reinicios. Un trabajo activo cuyo worker desaparece se
+marca INTERRUPTED; no se marca aprobado ni se repite a ciegas. Se conservan los
+últimos resultados publicados. Cancelar o llegar al límite de tiempo conserva
+resultados parciales, claramente diferenciados de un trabajo terminado.
+
+Los gráficos de candidatos pueden muestrearse para visualización. Las métricas
+se calculan sobre el histórico completo seleccionado. La exploración de portafolios
+reutiliza los cálculos existentes; sus estimaciones agregadas no reemplazan el
+retest de cada algoritmo ni son resultados de ejecución real.
+Cada búsqueda Cloud de combinaciones se limita a 100 tandas o 60 segundos,
+además del límite general del worker; no queda explorando indefinidamente.
+
+Las migraciones tienen versión; antes de cambios de esquema haz backup y prueba
+la restauración. Volver a un contenedor anterior no revierte automáticamente
+una migración de base de datos.
+
+## Backups y verificaciones de despliegue
+
+`deploy/backup-cloud.sh /ruta/privada/de/backups` exporta PostgreSQL sin incluir
+el `.env` en el archivo. Conserva además una copia cifrada de los secretos fuera
+del servidor. Los históricos se pueden volver a transferir. Los logs de cada
+trabajo están en el volumen privado; no se publican como archivos estáticos.
+Prueba una restauración antes de admitir usuarios reales.
+
+Pruebas locales:
+
+```sh
+pip install -r requirements-cloud.txt
+python -m pytest -q test_cloud_security.py test_cloud_worker.py
+```
+
+Prueba PostgreSQL en una base **vacía y descartable**, separada de producción:
+
+```sh
+STRATIX_TEST_POSTGRES=postgresql://.../stratix_test python -m pytest -q test_cloud_postgres.py
+```
+
+Esta prueba no se ejecuta sin esa variable. La prueba con SQLite es para desarrollo
+y no sustituye verificar PostgreSQL, Docker, HTTPS, backups y límites en el VPS
+elegido. No cambies producción a SQLite para evitar esa comprobación.

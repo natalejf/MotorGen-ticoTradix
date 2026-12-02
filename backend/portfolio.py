@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import List, Dict, Any, Optional
 
 # Base data directory (project root /data)
-DATA_DIR = Path(__file__).resolve().parents[1] / "data"
+DATA_DIR = Path(os.getenv('STRATIX_DATA_DIR',str(Path(__file__).resolve().parents[1] / 'data')))
 PORTFOLIO_DIR = DATA_DIR / "portfolios"
 STRATEGY_DIR = DATA_DIR / "saved_strategies"
 

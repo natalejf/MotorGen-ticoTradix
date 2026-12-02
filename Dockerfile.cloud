@@ -1,0 +1,16 @@
+FROM python:3.11-slim
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
+    OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMBA_NUM_THREADS=1 \
+    NUMBA_CACHE_DIR=/tmp/numba
+RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --uid 10001 --create-home stratix
+WORKDIR /app
+COPY requirements.txt requirements-cloud.txt ./
+RUN pip install --no-cache-dir -r requirements-cloud.txt
+COPY backend ./backend
+COPY frontend ./frontend
+RUN mkdir -p /srv/stratix /srv/history && chown -R stratix:stratix /srv/stratix /srv/history
+USER stratix
+EXPOSE 8000
+CMD ["uvicorn","backend.cloud.asgi:app","--host","0.0.0.0","--port","8000","--no-access-log","--limit-concurrency","32"]

@@ -1,0 +1,7 @@
+# A host reverse proxy, or configure the equivalent domain in Coolify.
+stratix.example.com {
+    encode zstd gzip
+    reverse_proxy 127.0.0.1:8800 {
+        header_up Host {host}
+    }
+}

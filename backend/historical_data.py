@@ -20,7 +20,7 @@ from contextlib import contextmanager
 import pandas as pd
 import numpy as np
 
-ROOT = Path(__file__).resolve().parent.parent / 'data' / 'history'
+ROOT = Path(os.getenv('STRATIX_HISTORY_DIR',str(Path(__file__).resolve().parent.parent / 'data' / 'history')))
 COLUMNS = ['Open', 'High', 'Low', 'Close', 'Volume']
 _http = threading.local()
 _pace_lock = threading.Lock()

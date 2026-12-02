@@ -24,5 +24,7 @@ data/copy_trading.sqlite3*
 data/copy_logs/
 data/perps/
 data/history/
+data/cloud/
+data/cloud-preview/
 reports/RocketMathHarness.cs
 reports/RocketMathHarness.exe
