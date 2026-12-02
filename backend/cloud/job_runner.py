@@ -30,8 +30,11 @@ def run(directory):
         from backend.historical_data import historical_archive
         cfg=payload['data']['config']
         for symbol in cfg.get('symbols') or [cfg['symbol']]:
-            meta=historical_archive.metadata(symbol,'stratix_package')
-            if not meta or meta.get('status')!='complete':raise ValueError('HISTORICAL_PACKAGE_REQUIRED')
+            for timeframe in cfg.get('timeframes') or [cfg['timeframe']]:
+                source=('intraday_bitstamp' if symbol=='BTCUSD' else 'forexsb') if timeframe in ('15m','30m') else 'stratix_package'
+                meta=historical_archive.metadata(symbol,source)
+                if not meta or meta.get('status')!='complete' or timeframe not in meta.get('timeframes',{}):
+                    raise ValueError(f'HISTORICAL_PACKAGE_REQUIRED: {symbol}/{timeframe}')
         from backend.genetic_engine import GeneticEngine
         engine=GeneticEngine();engine.start_exploration(payload['data']['config'])
         last=0

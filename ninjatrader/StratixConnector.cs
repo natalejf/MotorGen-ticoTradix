@@ -554,7 +554,7 @@ namespace NinjaTrader.NinjaScript.AddOns {
                 }
                 if(method=="release"){if(EnginePosition(l)!=null||EngineWorking(l.Entry)||EngineProtection(l).Length>0)throw new Exception("No se libera una sesión con posiciones/órdenes");engineLeases.Remove(sid);if(!engineLeases.Values.Any(x=>x.Account==account)&&!groupAccounts.Contains(account))ReserveAccounts(accountReservations.Keys.Where(x=>x!=account).ToArray());SaveEngineLeases();EngineReply(id,"{\"ok\":true}");return;}
                 if(method=="bars") {
-                    int minutes=int.Parse(v["minutes"]),count=int.Parse(v["count"]);if(!new[]{30,60,240,1440}.Contains(minutes)||count<200||count>1000)throw new Exception("Histórico solicitado inválido");
+                    int minutes=int.Parse(v["minutes"]),count=int.Parse(v["count"]);if(!new[]{15,30,60,240,1440}.Contains(minutes)||count<200||count>1000)throw new Exception("Histórico solicitado inválido");
                     string key=symbol+":"+minutes;BarsRequest request;
                     if(engineBars.TryGetValue(key,out request)){EngineBarsReply(id,request,minutes,count);return;}
                     request=new BarsRequest(l.Instrument,count+1);request.BarsPeriod=new BarsPeriod{BarsPeriodType=BarsPeriodType.Minute,Value=minutes};request.TradingHours=TradingHours.Get("Default 24 x 7");
@@ -2106,7 +2106,7 @@ namespace NinjaTrader.NinjaScript.AddOns {
                 if(method=="state"){EngineReply(id,EngineState(l));return;}
                 if(method=="release"){if(EnginePosition(l)!=null||EngineWorking(l.Entry)||EngineProtection(l).Length>0)throw new Exception("No se libera una sesión con posiciones/órdenes");engineLeases.Remove(sid);if(!engineLeases.Values.Any(x=>x.Account==account)&&!groupAccounts.Contains(account))ReserveAccounts(accountReservations.Keys.Where(x=>x!=account).ToArray());SaveEngineLeases();EngineReply(id,"{\"ok\":true}");return;}
                 if(method=="bars") {
-                    int minutes=int.Parse(v["minutes"]),count=int.Parse(v["count"]);if(!new[]{30,60,240,1440}.Contains(minutes)||count<200||count>1000)throw new Exception("Histórico solicitado inválido");
+                    int minutes=int.Parse(v["minutes"]),count=int.Parse(v["count"]);if(!new[]{15,30,60,240,1440}.Contains(minutes)||count<200||count>1000)throw new Exception("Histórico solicitado inválido");
                     string key=symbol+":"+minutes;BarsRequest request;
                     if(engineBars.TryGetValue(key,out request)){EngineBarsReply(id,request,minutes,count);return;}
                     request=new BarsRequest(l.Instrument,count+1);request.BarsPeriod=new BarsPeriod{BarsPeriodType=BarsPeriodType.Minute,Value=minutes};request.TradingHours=TradingHours.Get("Default 24 x 7");

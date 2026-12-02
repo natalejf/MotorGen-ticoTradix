@@ -90,8 +90,9 @@ def test_failed_month_is_reported_and_not_activated(tmp_path, monkeypatch):
 
 
 def test_catalogue_contains_existing_assets_and_major_forex_expansion():
-    assert set(dm.SUPPORTED_SYMBOLS) == {'XAUUSD','NASDAQ','BTCUSD','EURUSD','USDCAD','USDJPY','AUDUSD','GBPUSD','US30','SPXUSD',
-        'USDCHF','NZDUSD','EURJPY','GBPJPY','EURGBP','AUDJPY','XAGUSD'}
+    assert {'XAUUSD','NASDAQ','BTCUSD','EURUSD','USDCAD','USDJPY','AUDUSD','GBPUSD','US30','SPXUSD',
+        'USDCHF','NZDUSD','EURJPY','GBPJPY','EURGBP','AUDJPY','XAGUSD'} <= set(dm.SUPPORTED_SYMBOLS)
+    assert len([s for s in dm.SUPPORTED_SYMBOLS if dm.SUPPORTED_SYMBOLS[s]['category']=='Forex'])==28
 
 
 def test_missing_explicit_source_never_falls_back_to_yahoo(tmp_path, monkeypatch):

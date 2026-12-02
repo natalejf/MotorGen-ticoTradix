@@ -103,7 +103,7 @@ class NinjaBroker(EABroker):
         reason=4 if exit['name'].startswith('STXG_SL_') else 5 if exit['name'].startswith('STXG_TP_') else 0
         return [SimpleNamespace(reason=reason,price=exit['price'],volume=exit['quantity'],stop_price=exit.get('stop_price'))]
     def copy_rates_from_pos(self,symbol,tf,start,count):
-        minutes={30:30,16385:60,16388:240,16408:1440}[tf]
+        minutes={15:15,30:30,16385:60,16388:240,16408:1440}[tf]
         old=self.history_cache.get(minutes)
         if old and time.monotonic()-old[0]<15:return old[1]
         value=self.rpc('bars',minutes=minutes,count=min(count,1000));self.history_cache[minutes]=(time.monotonic(),value);return value

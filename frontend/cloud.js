@@ -23,14 +23,14 @@ document.addEventListener('DOMContentLoaded',async()=>{
   function temporary(value){$('temporary-password').value=value;$('temporary-dialog').showModal();}
   async function view(name){currentView=name;for(const section of document.querySelectorAll('.view'))section.hidden=section.id!=='view-'+name;for(const button of document.querySelectorAll('[data-view]'))button.classList.toggle('active',button.dataset.view===name);$('view-title').textContent=({generation:'Generación de algoritmos',library:'Mi biblioteca',portfolios:'Mis portafolios',users:'Administración de usuarios',subscription:'Mi plan y consumo',plans:'Planes y límites'})[name];if(name==='library')await loadLibrary();if(name==='portfolios')await loadPortfolios();if(name==='users')await loadUsers();if(name==='subscription')await loadSubscription();if(name==='plans')await loadPlanEditor();}
   for(const button of document.querySelectorAll('[data-view]'))button.onclick=()=>view(button.dataset.view).catch(error=>notice(error.message));
-  function datasetInfo(){const source=metadata.symbols.find(s=>s.symbol===$('symbols').value);const data=source?.dataset;$('dataset-info').textContent=data?.status==='complete'?'Histórico del servidor disponible · '+(data.coverage_status||'consulta el inventario'):'Histórico pendiente de cargar en el servidor. El worker no generará resultados sin ese paquete.';}
+  function datasetInfo(){const source=metadata.symbols.find(s=>s.symbol===$('symbols').value);const tf=document.querySelector('[name=timeframe]').value;const data=['15m','30m'].includes(tf)?source?.intraday_dataset:source?.dataset;const info=data?.timeframes?.[tf];const gaps=data?.intraday_quality?.[tf]?.potential_session_missing_bars;$('dataset-info').textContent=info?`${tf} · ${info.start.slice(0,10)} → ${info.end.slice(0,10)} · ${Number(info.bars).toLocaleString()} velas originales${gaps===undefined?'':` · ${gaps} intervalos a revisar según calendario`}`:'Histórico pendiente de cargar en el servidor. El worker no generará resultados sin ese paquete.';}
   async function initialize(){
     const session=await api('/api/auth/me');me=session.user;csrf=session.csrf_token;
     $('identity').textContent=me.name+' · '+(me.role==='admin'?'Administrador':'Usuario');$('admin-nav').hidden=me.role!=='admin';$('plans-nav').hidden=me.role!=='admin';
     if(me.must_change_password){passwordDialog(true);return;}
     metadata=await api('/api/cloud/metadata');
     $('symbols').innerHTML=metadata.symbols.map(source=>`<option value="${esc(source.symbol)}">${esc(source.symbol)} · ${esc(source.name)}</option>`).join('');
-    $('symbols').value='EURUSD';$('symbols').onchange=datasetInfo;datasetInfo();
+    $('symbols').value='EURUSD';$('symbols').onchange=datasetInfo;document.querySelector('[name=timeframe]').onchange=datasetInfo;datasetInfo();
     $('indicator-options').innerHTML=Object.keys(metadata.indicators).map(name=>`<label class="check"><input type="checkbox" name="indicator" value="${esc(name)}" ${['EMA','RSI','MACD','ATR','ADX'].includes(name)?'checked':''}>${esc(name)}</label>`).join('');
     await loadJobs();await serverStatus();await loadSubscription();setInterval(()=>{if(!me?.must_change_password){loadJobs().catch(()=>{});serverStatus().catch(()=>{});if(currentView==='subscription')loadSubscription().catch(()=>{});}},5000);
   }

@@ -89,28 +89,40 @@ def history_status():
 @app.get('/api/history/package/status')
 def package_status():
     from backend.historical_data import ROOT
-    progress=ROOT/'stratix_package'/'progress.json'
+    progress=ROOT/'intraday-progress.json'
+    if not progress.exists():progress=ROOT/'stratix_package'/'progress.json'
     return json.loads(progress.read_text(encoding='utf-8')) if progress.exists() else {'status':'idle','completed':0,'total':0,'errors':[]}
 
 @app.post('/api/history/package/build')
 def build_package(req: UpdateDataRequest):
-    from backend.market_package import SYMBOLS
-    from backend.historical_data import ROOT
+    from backend.historical_data import ROOT,INSTRUMENTS
     import subprocess
     import sys
-    if req.symbol and req.symbol not in SYMBOLS:
+    if req.symbol and req.symbol not in INSTRUMENTS:
         raise HTTPException(400,'Símbolo no disponible en el paquete.')
     status=package_status()
     if status.get('status')=='running':
         return {'started':False,'status':status}
     directory=ROOT/'stratix_package';directory.mkdir(parents=True,exist_ok=True)
-    args=[sys.executable,'-u','-m','backend.verified_history','--download']
+    args=[sys.executable,'-u','-m','backend.intraday_history','--extend-hourly']
     if req.symbol:
         args.extend(['--symbols',req.symbol])
     with (directory/'download.log').open('ab') as log:
         subprocess.Popen(args,cwd=Path(__file__).resolve().parents[1],stdin=subprocess.DEVNULL,
             stdout=log,stderr=log,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
     return {'started':True}
+
+@app.get('/api/history/integrity/{symbol}')
+def history_integrity(symbol:str):
+    from backend.historical_data import INSTRUMENTS
+    if symbol not in INSTRUMENTS:raise HTTPException(404,'Activo no disponible')
+    provider='intraday_bitstamp' if symbol=='BTCUSD' else 'forexsb'
+    meta=data_manager.archive.metadata(symbol,provider)
+    if not meta:raise HTTPException(404,'Auditoría aún no preparada')
+    report=data_manager.archive.root/'coverage-audit.json'
+    active=json.loads(report.read_text(encoding='utf-8')).get('instruments',{}).get(symbol) if report.exists() else None
+    return dict(symbol=symbol,updated_at=meta.get('updated_at'),timeframes=meta.get('timeframes'),
+                quality=meta.get('intraday_quality'),active_datasets=active,absolute_gap_free_certified=False)
 
 @app.post('/api/history/update')
 def history_update(req: UpdateDataRequest):
@@ -796,7 +808,7 @@ def get_config_defaults():
     from backend.genetic_engine import OPTIMIZATION_OBJECTIVES
     return {
         "symbols": list(SUPPORTED_SYMBOLS.keys()),
-        "timeframes": ["1h", "30m", "4h", "1d"],
+        "timeframes": ["15m","30m","1h", "4h", "1d"],
         "all_indicators": ALL_28_INDICATORS,
         "entry_types": ALL_ENTRY_TYPES,
         "exit_modes": ALL_EXIT_MODES,

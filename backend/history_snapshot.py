@@ -8,15 +8,17 @@ from backend.historical_data import atomic_frame,atomic_json,resample_closed
 from backend.volume_data import availability,usable_window
 
 
-def publish_snapshot(directory, frame, provenance, meta, end):
+def publish_snapshot(directory, frame, provenance, meta, end, frames=None):
     directory=Path(directory)
     revision=uuid.uuid4().hex
     snapshot=directory/'snapshots'/revision
     frame=frame.copy();frame['VolumeAvailable']=availability(frame,meta,provenance).to_numpy()
     meta=dict(meta,timeframes={},revision=revision,volume_window=usable_window(frame))
     try:
-        for tf in ('1h','4h','1d'):
-            data=frame if tf=='1h' else resample_closed(frame,tf,end)
+        outputs=frames if frames is not None else {tf:frame if tf=='1h' else resample_closed(frame,tf,end) for tf in ('1h','4h','1d')}
+        for tf,data in outputs.items():
+            data=data.copy()
+            if 'VolumeAvailable' not in data:data['VolumeAvailable']=availability(data,meta).to_numpy()
             if data.empty:raise ValueError('Insufficient closed bars to publish all timeframes')
             path=snapshot/f'{tf}.parquet';atomic_frame(path,data)
             meta['timeframes'][tf]=dict(file=str(path.relative_to(directory)).replace('\\','/'),

@@ -253,7 +253,7 @@ class FollowerRequest(BaseModel):
 def compatibility(strategy):
     """Reject unsupported live semantics rather than silently dropping rules."""
     reasons = []
-    if strategy.timeframe not in ('30m', '1h', '4h', '1d'):
+    if strategy.timeframe not in ('15m','30m', '1h', '4h', '1d'):
         reasons.append('Temporalidad no admitida')
     if strategy.entry_order_type not in ('MARKET','LIMIT','STOP'):
         reasons.append('Tipo de entrada no admitido')
@@ -268,7 +268,7 @@ def compatibility(strategy):
         reasons.append('Averaging/DCA todavía no habilitado en el conector MT5')
     if strategy.sizing_mode in ('MARTINGALE', 'ANTI_MARTINGALE', 'DCA'):
         reasons.append('Sizing dinámico por racha/DCA todavía no habilitado en MT5')
-    if strategy.mtf_timeframe and strategy.mtf_timeframe not in ('30m','1h','4h','1d'):
+    if strategy.mtf_timeframe and strategy.mtf_timeframe not in ('15m','30m','1h','4h','1d'):
         reasons.append('Temporalidad HTF no admitida')
     if strategy.max_consecutive_wins or strategy.max_consecutive_losses or any(
         getattr(strategy,key,0) for key in ('max_weekly_gain_pct','max_monthly_gain_pct',

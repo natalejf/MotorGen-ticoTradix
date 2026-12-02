@@ -9,7 +9,7 @@ import datetime
 import pandas as pd
 import numpy as np
 import yfinance as yf
-from backend.historical_data import historical_archive, HistoricalArchive, INSTRUMENTS, source_for
+from backend.historical_data import historical_archive, HistoricalArchive, INSTRUMENTS, source_for,catalogue_metadata
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -50,10 +50,16 @@ SUPPORTED_SYMBOLS = {
 
 # Preserve metadata for previously saved strategies; expose only the requested universe.
 ALL_SYMBOLS = SUPPORTED_SYMBOLS
+for _symbol in INSTRUMENTS:
+    if _symbol not in ALL_SYMBOLS:
+        _jpy=_symbol.endswith('JPY')
+        ALL_SYMBOLS[_symbol]=dict(ticker=_symbol+'=X',name=INSTRUMENTS[_symbol][2],category='Forex',
+            pip_size=.01 if _jpy else .0001,point_value=1000. if _jpy else 100000.,
+            default_spread=.03 if _jpy else .0003,digits=3 if _jpy else 5)
 SUPPORTED_SYMBOLS = {s: ALL_SYMBOLS[s] for s in INSTRUMENTS}
 
-# M30 remains available as a separate Yahoo dataset, not as ten-year coverage.
-SUPPORTED_TIMEFRAMES = ["1h", "30m", "4h", "1d"]
+# Original intraday sources are selected independently from the H1 research package.
+SUPPORTED_TIMEFRAMES = ["15m", "30m", "1h", "4h", "1d"]
 
 class DataManager:
     def __init__(self, data_dir: str = DATA_DIR):
@@ -63,6 +69,14 @@ class DataManager:
         self.archive = historical_archive if os.path.abspath(data_dir) == DATA_DIR else HistoricalArchive(Path(data_dir) / 'history')
 
     def get_file_path(self, symbol: str, timeframe: str, source: Optional[str] = None) -> str:
+        intraday_source='intraday_bitstamp' if symbol=='BTCUSD' else 'forexsb'
+        if symbol in INSTRUMENTS and source in (None,intraday_source):
+            mirror=self.archive.metadata(symbol,intraday_source)
+            if mirror and mirror.get('status')=='complete' and timeframe in mirror.get('timeframes',{}):
+                if source==intraday_source or timeframe in ('15m','30m') or not self.archive.metadata(symbol,'stratix_package'):
+                    return str(self.archive.path(symbol,timeframe,intraday_source))
+            if source is None and timeframe in ('15m','30m'):
+                return str(self.archive.root/intraday_source/symbol/'unprepared'/f'{timeframe}.parquet')
         if symbol in INSTRUMENTS and timeframe in ('1h', '4h', '1d'):
             package = self.archive.metadata(symbol, 'stratix_package')
             if source == 'stratix_package' or (source is None and package and package['status'] == 'complete'):
@@ -253,7 +267,9 @@ class DataManager:
             return self.memory_cache[cache_key]
 
         if not os.path.exists(fpath):
-            if source in ('dukascopy', 'bitstamp', 'stratix_package'):
+            if symbol in INSTRUMENTS and timeframe in ('15m','30m') and source is None:
+                raise FileNotFoundError(f'Histórico original intradía pendiente de preparar: {symbol}/{timeframe}; no se sustituye por Yahoo.')
+            if source in ('dukascopy', 'bitstamp', 'stratix_package','forexsb','intraday_bitstamp'):
                 raise FileNotFoundError(f'Dataset not downloaded: {symbol}/{timeframe}/{source}')
             # Try to download if missing
             if source == 'yahoo' and symbol in INSTRUMENTS and self.archive.metadata(symbol):
@@ -268,7 +284,7 @@ class DataManager:
             # A reader can have resolved a revision just before retention rotates it.
             fpath=self.get_file_path(symbol,timeframe,source)
             df=pd.read_parquet(fpath)
-        actual_source = source or ('yahoo' if os.path.dirname(fpath) == self.data_dir else 'stratix_package' if 'stratix_package' in Path(fpath).parts else source_for(symbol))
+        actual_source = source or ('yahoo' if os.path.dirname(fpath) == self.data_dir else 'stratix_package' if 'stratix_package' in Path(fpath).parts else 'forexsb' if 'forexsb' in Path(fpath).parts else 'intraday_bitstamp' if 'intraday_bitstamp' in Path(fpath).parts else source_for(symbol))
         meta = self.archive.metadata(symbol, actual_source) if actual_source != 'yahoo' else None
         if meta and meta['status'] != 'complete':
             raise ValueError(f'Incomplete historical import for {symbol}: {meta["missing_months"]}')
@@ -320,10 +336,12 @@ class DataManager:
                 "timeframes": {}
             }
             package = self.archive.metadata(sym, 'stratix_package')
-            archive_meta = package if package and package['status'] == 'complete' else self.archive.metadata(sym)
+            mirror_meta=self.archive.metadata(sym,'intraday_bitstamp' if sym=='BTCUSD' else 'forexsb')
+            archive_meta = package if package and package['status'] == 'complete' else mirror_meta if mirror_meta and mirror_meta.get('status')=='complete' else self.archive.metadata(sym)
             active = archive_meta and archive_meta['status'] == 'complete'
             sym_info['source'] = archive_meta.get('source', source_for(sym)) if active else 'yahoo'
-            sym_info['history'] = archive_meta
+            sym_info['history'] = catalogue_metadata(archive_meta)
+            sym_info['intraday_history']=catalogue_metadata(mirror_meta)
             if active:
                 sym_info['name'] = archive_meta.get('description', meta['name'])
                 sym_info['point_value'] = archive_meta.get('point_value', meta['point_value'])
@@ -331,6 +349,12 @@ class DataManager:
                 p = self.get_file_path(sym, tf)
                 if os.path.exists(p):
                     try:
+                        selected=mirror_meta if tf in ('15m','30m') else archive_meta
+                        info=(selected or {}).get('timeframes',{}).get(tf)
+                        if info and os.path.dirname(p)!=self.data_dir:
+                            sym_info['timeframes'][tf]={key:info[key] for key in ('bars','start','end','bytes')}
+                            sym_info['timeframes'][tf]['source']='intraday_bitstamp' if 'intraday_bitstamp' in Path(p).parts else 'forexsb' if 'forexsb' in Path(p).parts else sym_info['source']
+                            continue
                         df = pd.read_parquet(p)
                         if df.empty:
                             continue
@@ -338,7 +362,7 @@ class DataManager:
                             "bars": len(df),
                             "start": str(df.index[0]),
                             "end": str(df.index[-1]),
-                            "source": 'yahoo' if tf == '30m' else sym_info['source'],
+                            "source": 'forexsb' if 'forexsb' in Path(p).parts else 'intraday_bitstamp' if 'intraday_bitstamp' in Path(p).parts else 'yahoo' if os.path.dirname(p)==self.data_dir else sym_info['source'],
                             "bytes": os.path.getsize(p)
                         }
                     except Exception:

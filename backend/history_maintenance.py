@@ -81,9 +81,11 @@ class DailyHistory:
             from backend.market_package import compare
             latest,feedmeta=VerifiedHistory(self.root).mirror(symbol,end,refresh=True)
             if latest.index[-1]<=frame.index[-1]:return {'status':'no_new_closed_bars','retained':len(frame)}
-            start=end-pd.DateOffset(years=10)
+            start=end-pd.DateOffset(years=int(meta['window_years'])) if meta.get('window_years') else end-pd.Timedelta(days=int(meta['window_days']))
             latest=latest.loc[(latest.index>=start)&(latest.index+pd.Timedelta(hours=1)<=end)].copy()
             quality=audit(latest,start,end,feedmeta)
+            from backend.history_integrity import gaps
+            quality['timestamp_integrity']=gaps(latest,'1h',symbol)
             if compare(frame,latest)['status']=='review':raise ValueError('Updated mirror prices require review')
             latest['VolumeAvailable']=True
             lineage=pd.DataFrame({'source':'forexsb'},index=latest.index)
@@ -148,7 +150,7 @@ class DailyHistory:
 
     def prune_cache(self,symbol,start):
         directory=self.root/source_for(symbol)/symbol
-        for name,freq in [('months','M'),('days','D')]:
+        for name,freq in [('months','M'),('days','D'),('audit_minutes','D')]:
             for path in (directory/name).glob('*.parquet'):
                 try:expired=pd.Period(path.stem,freq=freq).end_time.tz_localize('UTC')<start
                 except ValueError:continue
@@ -162,22 +164,38 @@ class DailyHistory:
         if any(s not in INSTRUMENTS for s in symbols):raise ValueError('Unsupported instrument')
         self.month_cache={}
         with download_lock(self.root),download_lock(self.root/'stratix_package'):
-            state=dict(status='running',target_end=str(end),started_at=time.time(),completed=0,total=len(symbols),datasets={},errors=[],next_hour_utc=3)
+            state=dict(status='running',target_end=str(end),started_at=time.time(),completed=0,total=len(symbols),datasets={},errors=[],pending_sources=[],next_hour_utc=3)
             atomic_json(self.state_path,state)
             for symbol in symbols:
                 state['current_symbol']=symbol;atomic_json(self.state_path,state)
                 try:
                     self.annotate(symbol)
                     if not annotate_only:
+                        package_meta=self.archive.metadata(symbol,'stratix_package') or {}
                         for source in ('stratix_package',source_for(symbol)):
+                            if source=='stratix_package' and package_meta.get('coverage_status')=='source_original_audited':
+                                continue  # Publish the checked M15/M30-derived H1 revision below, not an unpatched mirror first.
                             state['datasets'][symbol+'/'+source]=self.update(symbol,source,end,repair_months)
+                        intraday_source='intraday_bitstamp' if symbol=='BTCUSD' else 'forexsb'
+                        if self.archive.metadata(symbol,intraday_source):
+                            from backend.intraday_history import IntradayHistory
+                            state['datasets'][symbol+'/intraday']=IntradayHistory(self.root).update(symbol,end,extend_hourly=True)
+                            if state['datasets'][symbol+'/intraday']['status']=='no_new_closed_bars':
+                                day=end-pd.Timedelta(days=1)
+                                if day.dayofweek!=5 and (day.month,day.day) not in ((12,25),(1,1)):
+                                    state['pending_sources'].append(symbol+'/intraday')
                     state['completed']+=1
                 except Exception as exc:
                     state['errors'].append(dict(symbol=symbol,error=type(exc).__name__,message=str(exc)[:200]))
                     # A failed request never triggers eviction; resume in the next cycle.
-                    break
+                    if '429' in str(exc):break
                 finally:atomic_json(self.state_path,state)
-            state.update(status='partial' if state['errors'] else 'completed',finished_at=time.time(),annotation_only=annotate_only)
+            state.update(status='partial' if state['errors'] or state['pending_sources'] else 'completed',finished_at=time.time(),annotation_only=annotate_only)
+            if not annotate_only:
+                try:
+                    from backend.history_report import coverage_report
+                    coverage_report(self.root)
+                except Exception as exc:state['report_error']=str(exc)[:200]
             atomic_json(self.state_path,state)
             return state
 

@@ -5,9 +5,9 @@
     "StratixCandleService",
     "RocketPassService"
   ],
-  "sha256": "16b368d7ed8c9696421e4cef5caff7a22ba718842a1c08092914298206385939",
+  "sha256": "7b1061c7c220c49e364d4d3fd20fc495fd70890c7811317f294ac63dc60efd04",
   "compile_status": "PENDING",
   "native_compile_status": "COMPILECHECK_OK_NT8_REFERENCES_RUNTIME_PENDING",
-  "compile_checked_at": "2026-12-02T02:30:48.7541486Z",
-  "integrated_sha256": "16b368d7ed8c9696421e4cef5caff7a22ba718842a1c08092914298206385939"
+  "compile_checked_at": "2026-12-02T21:59:21.6100968Z",
+  "integrated_sha256": "b5c4c5d4fe2c4787e9f3523c10507796090fe4f846da928e1de3496cac047452"
 }

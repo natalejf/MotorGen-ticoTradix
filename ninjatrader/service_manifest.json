@@ -7,5 +7,8 @@
   "execution": "SIM_ACCOUNTS_ONLY",
   "candle_source": "LIVE_TICKS_UTC",
   "warmup": "2 closed candles",
-  "compile_status": "PENDING"
+  "compile_status": "PENDING",
+  "native_compile_status": "COMPILECHECK_OK_NT8_REFERENCES_RUNTIME_PENDING",
+  "compile_checked_at": "2026-12-02T21:59:43.0530839Z",
+  "integrated_sha256": "03d2f720f94aa4e9f6e7bdcfa7cea9a20861293d646818b9a9c8a756b9eb1eb9"
 }

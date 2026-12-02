@@ -51,7 +51,7 @@ const ALL_28_INDICATORS_CONFIG = {
 };
 
 // Global State
-const TIMEFRAMES = ['30m', '1h', '4h', '1d'];
+const TIMEFRAMES = ['15m','30m', '1h', '4h', '1d'];
 const state = {
   activeTab: 'config',
   symbolsMeta: [],
@@ -648,7 +648,7 @@ function renderTfPills() {
       // Primary TF preference: keep current if still selected, else 1h → 30m → 4h → 1d
       const selEl = document.getElementById('select-timeframe');
       let primary = (selEl && state.selectedTimeframes.has(selEl.value)) ? selEl.value : null;
-      if (!primary) primary = ['1h', '30m', '4h', '1d'].find(t => state.selectedTimeframes.has(t));
+      if (!primary) primary = ['1h', '30m','15m', '4h', '1d'].find(t => state.selectedTimeframes.has(t));
       state.selectedTimeframe = primary || '1h';
       const sel = document.getElementById('select-timeframe');
       if (sel) sel.value = state.selectedTimeframe;

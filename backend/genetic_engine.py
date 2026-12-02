@@ -223,7 +223,7 @@ OPTIMIZATION_OBJECTIVES = [
     "profit_factor", "expectancy", "win_rate", "recovery_factor", "pass_rate"
 ]
 # F: minutos por vela — orden de TFs para el modo multi-timeframe combinado
-TF_MINUTES = {"30m": 30, "1h": 60, "4h": 240, "1d": 1440}
+TF_MINUTES = {"15m":15,"30m": 30, "1h": 60, "4h": 240, "1d": 1440}
 
 
 # ---------------------------------------------------------------------------

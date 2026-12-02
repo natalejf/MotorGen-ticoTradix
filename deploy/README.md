@@ -143,50 +143,68 @@ volumen público de históricos.
 
 ### OHLCV verificado y mantenimiento diario
 
-La base activa exige una ventana de al menos diez años naturales por instrumento.
-El constructor descarga y verifica Dukascopy para Forex, metales e índices CFD;
-Bitstamp para BTCUSD. Si el archivo directo está incompleto, admite como fuente
-primaria el espejo Dukascopy de ForexSB cuando su serie OHLCV completa supera los
-diez años y pasa la auditoría. Cada instrumento conserva una sola fuente coherente;
-las otras se usan para contraste, sin pegar sus volúmenes a precios de otra fuente. Se rechazó la
-transformación `max(1, volume)` encontrada en un descargador externo. HistData no
-se usa para completar volumen faltante. En Forex, el volumen es el publicado por
-el proveedor (suma de volúmenes de mejores precios de sus ticks); no representa
-el total negociado en todo el mercado Forex. El espejo se identifica como
-`forexsb_provider_volume`, sin afirmar que su escala sea idéntica al archivo directo.
-BTC conserva volumen de su exchange. No se cambia de escala/fuente durante el
-mantenimiento diario: las series del espejo se renuevan desde ese mismo espejo.
+El catálogo incorpora 28 pares Forex, XAUUSD, XAGUSD, NASDAQ, US30, SPXUSD y
+BTCUSD. M30 conserva diez años y M15 cinco años completos cuando la fuente los
+ofrece. H1/H4/D1 pueden conservar más de diez años según el inicio real del archivo
+M30; BTC mantiene su exchange Bitstamp. Nunca se obtiene M15 dividiendo velas H1.
+Las agregaciones solo suman observaciones originales de menor temporalidad.
+En oro e índices se prioriza H1 directo de Dukascopy cuando existe su ventana
+completa: el espejo puede omitir barras y tener otra escala de volumen. Su serie
+más larga permanece separada; no se pegan volúmenes de una fuente a la otra.
 
-Cada manifest incluye la fuente, el tipo de volumen, conteo de meses/velas,
-ceros originales, huecos mayores a 72 horas, comparación de precios y hashes.
-Las sesiones cerradas y festivos pueden producir huecos; no se insertan velas ni
-se inventa volumen. Una discrepancia relevante o un mes faltante bloquea la
-publicación de ese instrumento. El rango solicitado por un backtest no se recorta
-automáticamente para esconder volumen ausente. Los algoritmos nuevos guardan su
-rango de investigación y el retest lo respeta.
+`python -m backend.intraday_history --extend-hourly` descarga y publica el catálogo.
+`--cached` reutiliza los archivos brutos descargados y vuelve a auditar sus datos.
+La preparación usa tres tareas limitadas y archivos atómicos por instrumento.
+Los archivos de mercado no se incluyen en Git: deben prepararse en el volumen
+`history_data` del servidor. `python -m backend.verified_history --download`
+permanece disponible para la importación directa H1 de Dukascopy/Bitstamp.
 
-`python -m backend.verified_history --download` prepara o reanuda las fuentes y
-publica las verificadas. `data/history/verified-history.json` conserva el informe
-por par. No hace falta instalar ni ejecutar código de los repositorios comparados.
+**Cobertura no significa ausencia demostrada de huecos.** El auditor anterior
+comprobaba meses, extremos y huecos grandes; eso no detectaba todas las ausencias
+intradiarias. Ahora cada temporalidad incluye los intervalos ausentes bajo un
+modelo explícito de sesiones con DST, fines de semana y pausas habituales. Los
+festivos históricos y cambios de horario CFD no están certificados exhaustivamente:
+se conservan como intervalos a revisar, sin presentarlos como errores confirmados
+ni como una certificación de cero faltantes. Los días sin cotizaciones de la fuente
+se distinguen de cierres de mercado confirmados. Los huecos nunca se rellenan.
 
-El servicio Compose `history` actualiza a partir de las **03:00 UTC**, con reintento
-horario si la descarga falla. En Windows el mismo mantenimiento arranca con la
-API local; requiere reiniciar la instancia para cargar el código nuevo y mantener
-el programa encendido. `STRATIX_HISTORY_AUTO_UPDATE=0` deshabilita el arranque local.
-BTC se actualiza por Bitstamp; no se mezcla con cotizaciones de otro proveedor.
+Para Forex, los huecos fuera de las fechas festivas cercanas se contrastan con
+archivos M1 originales Dukascopy. También se consulta el último día hábil cerrado.
+Solo se sustituye un día entero si el solapamiento confirma precios y unidades de
+volumen compatibles. Las sesiones cortas usan las unidades ya contrastadas del
+mismo feed y comprueban los precios de solapamiento disponibles; se guardan URL, hash, proporción observada de volumen y
+procedencia `dukascopy_m1`. No se reescala volumen para forzar la coincidencia.
+En caso de unidades incompatibles, timeout o ausencia del archivo, queda pendiente
+sin inventar observaciones. Los metales/índices no reciben estos parches Forex:
+sus escalas del espejo pueden diferir. HistData no completa volumen. Se rechazó
+la transformación externa `max(1, volume)`; los ceros de la fuente se conservan.
+El volumen Forex pertenece al proveedor y no representa todo el mercado mundial.
 
-Solo se elimina el tramo antiguo después de completar y validar los nuevos datos.
-Se mantiene una ventana móvil de diez años en la base verificada, no un peso exacto
-en bytes: sesiones, compresión y años bisiestos hacen variar ligeramente el tamaño.
-H1/H4/D1 se publican como una revisión coherente mediante manifest atómico; se
-conservan dos revisiones y se purgan cachés fuera de ventana. Los lectores antiguos
-deben reiniciarse para utilizar las rutas de revisiones. Un fallo de descarga o
-escritura conserva la última revisión válida.
+`data/history/coverage-audit.json` informa fechas, meses, intervalos a revisar,
+contrastes nativos y recuperaciones por activo/temporalidad. Puede regenerarse con
+`python -m backend.history_report`. El catálogo web muestra cobertura real y enlaza
+`/api/history/integrity/{symbol}` con los detalles por fecha. Una fuente intradía no
+preparada no se sustituye silenciosamente por Yahoo. Los algoritmos guardan su
+fuente y rango de investigación para el retest.
 
-Fuentes: [IBar de Dukascopy](https://www.dukascopy.com/client/javadoc/com/dukascopy/api/IBar.html),
-[exportador oficial](https://www.dukascopy.com/api/data/get/historical-data-export),
+El servicio Compose `history` y la API local mantienen la actualización automática
+a partir de **03:00 UTC (00:00 de Argentina)**, con reintento horario si falla.
+Requiere reiniciar la API tras actualizar el código y mantener encendido el programa
+o servicio. `STRATIX_HISTORY_AUTO_UPDATE=0` deshabilita el arranque local.
+M15/M30 se actualizan junto a H1/H4/D1: las series del espejo se descargan de ForexSB,
+los días contrastados se consultan en el feed público Dukascopy y BTC usa Bitstamp.
+La ejecución se informa por instrumento; un fallo no elimina la revisión anterior.
+
+Solo se retira el tramo antiguo después de validar el nuevo. Se conservan cinco
+años M15 y diez M30; H1 conserva su duración ampliada. El peso comprimido puede
+variar. Las cachés se acotan y las publicaciones conservan dos revisiones por
+manifest atómico. Los lectores antiguos deben reiniciarse para usar estas rutas.
+
+Fuentes: [IBar Dukascopy](https://www.dukascopy.com/client/javadoc/com/dukascopy/api/IBar.html),
+[horarios Forex/metales](https://www.dukascopy.com/swiss/english/forex/forex-trading-accounts/link/),
+[horarios CFD](https://www.dukascopy.com/swiss/english/cfd/range-of-markets/),
 [repositorio contrastado](https://github.com/yllvar/fx-historical-data),
-[otra implementación de acceso a Dukascopy](https://github.com/tomas-charvat/Dukascopy_downloader).
+[Bitstamp API](https://www.bitstamp.net/api/).
 
 ### Referencia de alojamiento revisada el 2 de diciembre de 2026
 

@@ -18,7 +18,7 @@ from backend.strategy import Strategy
 from backend.data_manager import SUPPORTED_SYMBOLS
 from backend.ea_bridge import BridgeReadUnavailable
 
-TF_SECONDS = {'30m':1800, '1h':3600, '4h':14400, '1d':86400}
+TF_SECONDS = {'15m':900,'30m':1800, '1h':3600, '4h':14400, '1d':86400}
 
 
 class LeaseLost(RuntimeError):
@@ -80,8 +80,8 @@ class MT5Worker:
     def bars(self, symbol, timeframe):
         if not self.mt5.symbol_select(symbol, True):
             raise RuntimeError(f'Símbolo MT5 no disponible: {symbol}; configura su nombre exacto en el bróker')
-        tf = {'30m':self.mt5.TIMEFRAME_M30, '1h':self.mt5.TIMEFRAME_H1,
-              '4h':self.mt5.TIMEFRAME_H4, '1d':self.mt5.TIMEFRAME_D1}[timeframe]
+        tf = getattr(self.mt5,{'15m':'TIMEFRAME_M15','30m':'TIMEFRAME_M30','1h':'TIMEFRAME_H1',
+                              '4h':'TIMEFRAME_H4','1d':'TIMEFRAME_D1'}[timeframe])
         rates = self.mt5.copy_rates_from_pos(symbol, tf, 1, 1000)
         if rates is None or len(rates) < 200:
             raise RuntimeError(f'Histórico insuficiente en MT5: {symbol}/{timeframe} (mínimo 200 velas cerradas)')

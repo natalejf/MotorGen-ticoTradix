@@ -2,6 +2,7 @@ import time
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from backend.cloud.app import create_app
 from backend.cloud.settings import Settings
@@ -10,16 +11,22 @@ from backend.market_package import MarketPackage
 from test_cloud_security import PASSWORD,session
 
 
-def test_worker_generates_in_a_separate_process_and_keeps_results_after_browser_logout(tmp_path):
+@pytest.mark.parametrize('timeframe',['1h','15m'])
+def test_worker_generates_in_a_separate_process_and_keeps_results_after_browser_logout(tmp_path,timeframe):
     settings=Settings('sqlite:///'+str(tmp_path/'cloud.db'),'worker-test-'+('b'*40),'http://testserver',tmp_path/'private',tmp_path/'history',False,max_job_seconds=120)
     app=create_app(settings)
     user=app.state.auth.create_user('Alice@example.com','Alice',PASSWORD,'user',False)
-    index=pd.date_range('2020-01-01',periods=900,freq='h',tz='UTC')
+    index=pd.date_range('2020-01-01',periods=900,freq='15min' if timeframe=='15m' else 'h',tz='UTC')
     price=1.1+np.sin(np.arange(900)/10)*.01
     frame=pd.DataFrame({'Open':price,'High':price+.001,'Low':price-.001,'Close':price+.0001,'Volume':10},index=index)
-    MarketPackage(settings.history_dir).publish('EURUSD',{'forexsb':frame},[])
+    if timeframe=='15m':
+        from backend.history_snapshot import publish_snapshot
+        publish_snapshot(settings.history_dir/'forexsb'/'EURUSD',frame,None,
+            dict(status='complete',source='forexsb',volume_kind='forexsb_provider_volume',missing_months=[]),
+            index[-1]+pd.Timedelta(minutes=15),frames={'15m':frame})
+    else:MarketPackage(settings.history_dir).publish('EURUSD',{'forexsb':frame},[])
     client=session(app)
-    config=dict(symbol='EURUSD',timeframe='1h',infinite_mode=False,generations=1,population_size=4,
+    config=dict(symbol='EURUSD',timeframe=timeframe,infinite_mode=False,generations=1,population_size=4,
         enabled_indicators=['RSI','EMA'],min_indicators_per_strategy=2,max_indicators_per_strategy=2,
         enabled_entry_types=['MARKET'],enabled_exit_modes=['ATR_CLASSIC'],validate_during_exploration=False,
         min_win_rate=0,min_trades=1,min_sharpe=-100,min_profit_factor=0,min_dsr=0,min_net_profit_usd=-100000,
@@ -37,7 +44,7 @@ def test_worker_generates_in_a_separate_process_and_keeps_results_after_browser_
         assert result['state']=='SUCCEEDED',result
         assert result['result']['status']['tested_count']==4
         assert (settings.data_dir/'users'/user['id']/'jobs'/job['id']/'result.json').exists()
-        assert all(c['strategy']['data_source']=='stratix_package' for c in result['result'].get('candidates',[]))
+        assert all(c['strategy']['data_source']==('forexsb' if timeframe=='15m' else 'stratix_package') for c in result['result'].get('candidates',[]))
     finally:
         for entry in worker.running.values():entry['process'].kill()
 

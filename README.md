@@ -111,4 +111,4 @@ Para mantener los datos siempre al día de forma desatendida:
 ```bash
 python auto_updater.py
 ```
-El servicio descargará las últimas velas de los 8 pares cada día al cierre de la sesión de Nueva York y cada 6 horas.
+La API ya inicia el mantenimiento diario a las 03:00 UTC (00:00 de Argentina). Este comando permite ejecutarlo como servicio independiente para los 34 instrumentos: M15 de cinco años, M30 de diez y H1/H4/D1 según cobertura. Usa el mismo bloqueo y auditoría; no hace falta iniciar ambos. Consulta `deploy/README.md` para ver fuentes, intervalos pendientes y retención.

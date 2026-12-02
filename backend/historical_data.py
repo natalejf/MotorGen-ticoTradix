@@ -46,9 +46,24 @@ INSTRUMENTS = {
     'BTCUSD': ('btcusd', 1, 'Bitcoin / USD spot, Bitstamp'),
 }
 
+# Additional liquid crosses available from the same Dukascopy feed.
+for _pair in ('AUDCAD','AUDCHF','AUDNZD','CADJPY','CADCHF','CHFJPY','EURAUD','EURCAD',
+              'EURCHF','EURNZD','GBPAUD','GBPCAD','GBPCHF','GBPNZD','NZDCAD','NZDCHF','NZDJPY'):
+    INSTRUMENTS[_pair]=(_pair,1000 if _pair.endswith('JPY') else 100000,
+                        f'{_pair[:3]} / {_pair[3:]}')
+
 
 def source_for(symbol):
     return 'bitstamp' if symbol == 'BTCUSD' else 'dukascopy'
+
+
+def catalogue_metadata(value):
+    """Keep polling responses small; full interval evidence has its own audit endpoint."""
+    if isinstance(value,dict):
+        return {key:catalogue_metadata(item) for key,item in value.items()
+                if key not in ('potential_missing_intervals','native_day_checks','gaps_over_72h','confirmed_no_quote_intervals')}
+    if isinstance(value,list):return [catalogue_metadata(item) for item in value]
+    return value
 
 
 def atomic_json(path, value):
@@ -169,6 +184,7 @@ def validate(frame):
 
 
 def resample_closed(frame, rule, end):
+    if rule.endswith('m'):rule=rule[:-1]+'min'
     aggregations={'Open':'first','High':'max','Low':'min','Close':'last','Volume':'sum'}
     if 'VolumeAvailable' in frame:aggregations['VolumeAvailable']='all'
     result = frame.resample(rule, origin='start_day', label='left', closed='left').agg(aggregations).dropna()
@@ -185,7 +201,7 @@ class HistoricalArchive:
 
     def path(self, symbol, timeframe, source=None):
         source = source or source_for(symbol)
-        if source not in ('dukascopy', 'bitstamp', 'stratix_package') or symbol not in INSTRUMENTS or timeframe not in ('1h', '4h', '1d'):
+        if source not in ('dukascopy', 'bitstamp', 'stratix_package', 'forexsb','intraday_bitstamp') or symbol not in INSTRUMENTS or timeframe not in ('15m','30m','1h', '4h', '1d'):
             raise ValueError('Unsupported historical dataset')
         directory=self.root/source/symbol
         manifest=directory/'manifest.json'
@@ -200,7 +216,7 @@ class HistoricalArchive:
 
     def metadata(self, symbol, source=None):
         source=source or source_for(symbol)
-        if source not in ('dukascopy','bitstamp','stratix_package') or symbol not in INSTRUMENTS:raise ValueError('Unsupported historical dataset')
+        if source not in ('dukascopy','bitstamp','stratix_package','forexsb','intraday_bitstamp') or symbol not in INSTRUMENTS:raise ValueError('Unsupported historical dataset')
         path = self.root/source/symbol/'manifest.json'
         try:
             return json.loads(path.read_text(encoding='utf-8'))

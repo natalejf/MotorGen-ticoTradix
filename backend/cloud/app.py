@@ -206,13 +206,13 @@ def create_app(settings:Settings):
     @app.get('/api/cloud/metadata')
     def metadata(request:Request):
         auth.user(request)
-        from backend.historical_data import HistoricalArchive,INSTRUMENTS
+        from backend.historical_data import HistoricalArchive,INSTRUMENTS,catalogue_metadata
         from backend.genetic_engine import ALL_28_INDICATORS,ALL_ENTRY_TYPES,ALL_EXIT_MODES
         from backend.exploration_config import ExplorationConfigRequest
         archive=HistoricalArchive(settings.history_dir)
-        return dict(symbols=[dict(symbol=key,name=value[2],dataset=archive.metadata(key,'stratix_package')) for key,value in INSTRUMENTS.items()],
+        return dict(symbols=[dict(symbol=key,name=value[2],dataset=catalogue_metadata(archive.metadata(key,'stratix_package')),intraday_dataset=catalogue_metadata(archive.metadata(key,'intraday_bitstamp' if key=='BTCUSD' else 'forexsb'))) for key,value in INSTRUMENTS.items()],
             indicators=ALL_28_INDICATORS,entry_types=ALL_ENTRY_TYPES,exit_modes=ALL_EXIT_MODES,
-            defaults=ExplorationConfigRequest().model_dump(),timeframes=['1h','4h','1d'])
+            defaults=ExplorationConfigRequest().model_dump(),timeframes=['15m','30m','1h','4h','1d'])
 
     @app.post('/api/cloud/generation')
     def generation(req:Generation,request:Request):
@@ -227,7 +227,7 @@ def create_app(settings:Settings):
             validate_selection(config['enabled_indicators'],config['enabled_operators'])
             symbols=config.get('symbols') or [config['symbol']];timeframes=config.get('timeframes') or [config['timeframe']]
             if not symbols or len(symbols)>17 or any(s not in INSTRUMENTS for s in symbols):raise ValueError('Activo no disponible.')
-            if any(tf not in ('1h','4h','1d') for tf in timeframes):raise ValueError('La nube usa H1, H4 y D1 del paquete histórico.')
+            if any(tf not in ('15m','30m','1h','4h','1d') for tf in timeframes):raise ValueError('Temporalidad no disponible.')
             if not 4<=config['population_size']<=100:raise ValueError('Población: entre 4 y 100.')
             if config['max_candidates'] is None or config['max_candidates']==0:config['max_candidates']=100
             if not 1<=config['max_candidates']<=100:raise ValueError('Máximo 100 candidatos por trabajo.')
