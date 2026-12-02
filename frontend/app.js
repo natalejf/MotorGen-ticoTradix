@@ -1623,6 +1623,8 @@ function showSection(sectionId) {
     }
   } else if (sectionId === 'portfolio-builder') {
     renderPortfolioStrategyChecklist();
+    if (!state.portEngineTimer) state.portEngineTimer = setInterval(pollPortfolioEngine, 1000);
+    pollPortfolioEngine();
   } else if (sectionId === 'retest-validation') {
     loadRetestView();
   } else if (sectionId === 'saved-portfolios') {
@@ -2561,10 +2563,12 @@ async function startPortfolioEngine() {
       body: JSON.stringify(payload)
     });
     if (!res.ok) {
-      alert('Error al iniciar motor de portafolios.');
+      const error = await res.json().catch(() => ({}));
+      alert(error.detail || 'Error al iniciar motor de portafolios.');
       return;
     }
 
+    state.portEnginePollVersion = (state.portEnginePollVersion || 0) + 1;
     state.portEngineRunning = true;
     updatePortEngineUIState(true);
     switchPortSubTab('results');
@@ -2582,31 +2586,48 @@ async function startPortfolioEngine() {
 window.startPortfolioEngine = startPortfolioEngine;
 
 async function stopPortfolioEngine() {
+  if (state.portEngineStopPending) return;
+  state.portEngineStopPending = true;
+  state.portEnginePollVersion = (state.portEnginePollVersion || 0) + 1;
+  updatePortEngineUIState(true, true);
   try {
-    await fetch('/api/portfolio-engine/stop', { method: 'POST' });
-    state.portEngineRunning = false;
-    updatePortEngineUIState(false);
-    if (state.portEngineTimer) {
-      clearInterval(state.portEngineTimer);
-      state.portEngineTimer = null;
-    }
+    const res = await fetch('/api/portfolio-engine/stop', { method: 'POST' });
+    const result = await res.json();
+    if (!res.ok) throw Error(result.detail || 'No se pudo detener el motor.');
+    state.portEngineRunning = result.is_running;
+    updatePortEngineUIState(result.is_running, result.is_stopping);
+    if (!state.portEngineTimer) state.portEngineTimer = setInterval(pollPortfolioEngine, 1000);
   } catch (err) {
     console.error('Error stopping portfolio engine:', err);
+    alert('No se pudo confirmar la detención: ' + err.message);
+  } finally {
+    state.portEngineStopPending = false;
+    await pollPortfolioEngine();
   }
 }
 window.stopPortfolioEngine = stopPortfolioEngine;
 
-function updatePortEngineUIState(isRunning) {
+function updatePortEngineUIState(isRunning, isStopping = false) {
   const startBtn = document.getElementById('btn-start-port-engine');
   const stopBtn = document.getElementById('btn-stop-port-engine');
   const pill = document.getElementById('port-engine-status-pill');
-
   if (startBtn) startBtn.classList.toggle('hidden', isRunning);
-  if (stopBtn) stopBtn.classList.toggle('hidden', !isRunning);
-  if (pill) pill.classList.toggle('hidden', !isRunning);
+  if (stopBtn) {
+    stopBtn.classList.toggle('hidden', !isRunning);
+    stopBtn.disabled = isStopping;
+    stopBtn.textContent = isStopping ? 'Deteniendo…' : '⏹ Detener';
+  }
+  if (pill) {
+    pill.classList.toggle('hidden', !isRunning);
+    const label = pill.querySelector('span:last-child');
+    if (label) label.textContent = isStopping ? 'Deteniendo el motor…' : 'Explorando combinaciones…';
+  }
 }
 
 async function pollPortfolioEngine() {
+  if (state.portEnginePolling) return;
+  state.portEnginePolling = true;
+  const version = state.portEnginePollVersion = state.portEnginePollVersion || 0;
   try {
     const [resStatus, resTop] = await Promise.all([
       fetch('/api/portfolio-engine/status'),
@@ -2618,8 +2639,13 @@ async function pollPortfolioEngine() {
     const st = await resStatus.json();
     const topItems = await resTop.json();
 
+    if (version !== state.portEnginePollVersion || state.portEngineStopPending) return;
     state.portEngineRunning = st.is_running;
-    updatePortEngineUIState(st.is_running);
+    updatePortEngineUIState(st.is_running, st.is_stopping);
+    if (!st.is_running && state.portEngineTimer) {
+      clearInterval(state.portEngineTimer);
+      state.portEngineTimer = null;
+    }
 
     // Update Telemetry Bar
     const testedEl = document.getElementById('port-metric-tested');
@@ -2642,6 +2668,8 @@ async function pollPortfolioEngine() {
 
   } catch (err) {
     console.error('Error polling portfolio engine:', err);
+  } finally {
+    state.portEnginePolling = false;
   }
 }
 

@@ -331,13 +331,15 @@ def delete_portfolio(portfolio_id: str):
 
 @app.post("/api/portfolio-engine/start")
 def start_portfolio_engine(req: PortfolioEngineConfigRequest):
-    portfolio_engine.start_exploration(req.dict())
+    try:portfolio_engine.start_exploration(req.dict())
+    except RuntimeError as exc:raise HTTPException(409,str(exc))
     return {"status": "started", "config": req.dict()}
 
 @app.post("/api/portfolio-engine/stop")
 def stop_portfolio_engine():
     portfolio_engine.stop_exploration()
-    return {"status": "stopping"}
+    status=portfolio_engine.get_status()
+    return {"status": "stopping" if status['is_running'] else "stopped", **status}
 
 @app.get("/api/portfolio-engine/status")
 def get_portfolio_engine_status():

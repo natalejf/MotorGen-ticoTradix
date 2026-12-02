@@ -19,6 +19,9 @@ class PortfolioEngine:
         self.is_running: bool = False
         self.worker_thread: Optional[threading.Thread] = None
         self.lock = threading.Lock()
+        self.lifecycle_lock = threading.RLock()
+        self.stop_event = threading.Event()
+        self.last_error = ""
 
         # Engine Telemetry
         self.tested_count: int = 0
@@ -40,6 +43,8 @@ class PortfolioEngine:
             elapsed = time.time() - self.start_time if (self.is_running and self.start_time > 0) else 0.0
             return {
                 "is_running": self.is_running,
+                "is_stopping": self.is_running and self.stop_event.is_set(),
+                "error": self.last_error,
                 "tested_count": self.tested_count,
                 "accepted_count": self.accepted_count,
                 "discarded_count": self.discarded_count,
@@ -63,28 +68,32 @@ class PortfolioEngine:
             self.best_portfolio = None
 
     def start_exploration(self, config: Dict[str, Any]):
-        if self.is_running:
+        with self.lifecycle_lock:
             self.stop_exploration()
-            time.sleep(0.3)
+            if self.worker_thread and self.worker_thread.is_alive():
+                raise RuntimeError("El motor anterior sigue deteniéndose. Espera antes de iniciar otro.")
+            self.stop_event.clear()
+            self.last_error = ""
+            self.config = dict(config)
+            self.is_running = True
+            self.tested_count = 0
+            self.accepted_count = 0
+            self.discarded_count = 0
+            self.generation_step = 0
+            self.top_portfolios = []
+            self.seen_signatures = set()
+            self.best_portfolio = None
+            self.start_time = time.time()
 
-        self.config = config
-        self.is_running = True
-        self.tested_count = 0
-        self.accepted_count = 0
-        self.discarded_count = 0
-        self.generation_step = 0
-        self.top_portfolios = []
-        self.seen_signatures = set()
-        self.best_portfolio = None
-        self.start_time = time.time()
-
-        self.worker_thread = threading.Thread(target=self._run_worker, daemon=True)
-        self.worker_thread.start()
+            self.worker_thread = threading.Thread(target=self._run_worker, daemon=True)
+            self.worker_thread.start()
 
     def stop_exploration(self):
-        self.is_running = False
-        if self.worker_thread and self.worker_thread.is_alive():
-            self.worker_thread.join(timeout=1.0)
+        with self.lifecycle_lock:
+            self.stop_event.set()
+            worker = self.worker_thread
+            if worker and worker.is_alive() and worker is not threading.current_thread():
+                worker.join(timeout=1.0)
 
     def _calculate_weights(self, strats: List[Dict[str, Any]], mode: str) -> List[float]:
         n = len(strats)
@@ -293,9 +302,21 @@ class PortfolioEngine:
         }
 
     def _run_worker(self):
+        try:
+            self._explore()
+        except Exception as exc:
+            self.last_error = f"La exploración se interrumpió: {type(exc).__name__}"
+        finally:
+            self.is_running = False
+
+    def _explore(self):
         """Background exploration worker testing combinations of saved strategies."""
         # 1. Load source strategies
         raw_items = StrategyRecord.list_all()
+        # A strategy can appear in multiple saved folders; sample each ID once.
+        raw_items = list({(item.get("strategy", item)).get("id"): item for item in raw_items
+                          if (item.get("strategy", item)).get("id")}.values())
+        if self.stop_event.is_set():return
         if not raw_items:
             self.is_running = False
             return
@@ -314,7 +335,8 @@ class PortfolioEngine:
             # Fall back to all available
             pool = raw_items
 
-        min_strat = max(2, int(self.config.get("min_strategies", 2)))
+        if len(pool)<2:return
+        min_strat = min(len(pool), max(2, int(self.config.get("min_strategies", 2))))
         max_strat = max(min_strat, min(12, int(self.config.get("max_strategies", 5))))
         weight_mode = self.config.get("weight_mode", "EQUAL")
         objective = self.config.get("objective", "diversification")  # "diversification", "sharpe", "net_profit", "tn_score"
@@ -330,12 +352,12 @@ class PortfolioEngine:
 
         all_symbols = list(by_symbol.keys())
 
-        while self.is_running:
+        while not self.stop_event.is_set():
             self.generation_step += 1
             batch_count = 15
 
             for _ in range(batch_count):
-                if not self.is_running:
+                if self.stop_event.is_set():
                     break
 
                 target_size = random.randint(min_strat, min(max_strat, len(pool)))
@@ -347,10 +369,8 @@ class PortfolioEngine:
                     for sym in chosen_symbols:
                         candidate_strats.append(random.choice(by_symbol[sym]))
                     # If still need more to fill target_size
-                    while len(candidate_strats) < target_size:
-                        extra = random.choice(pool)
-                        if extra not in candidate_strats:
-                            candidate_strats.append(extra)
+                    remaining = [item for item in pool if item not in candidate_strats]
+                    candidate_strats.extend(random.sample(remaining, target_size-len(candidate_strats)))
                 else:
                     # Random sampling from whole pool
                     candidate_strats = random.sample(pool, target_size)
@@ -366,6 +386,7 @@ class PortfolioEngine:
 
                 # Evaluate portfolio
                 cand = self._evaluate_candidate(candidate_strats, weight_mode=weight_mode)
+                if self.stop_event.is_set():break
                 m = cand["metrics"]
 
                 # Admission Filters
@@ -405,7 +426,7 @@ class PortfolioEngine:
                     self.discarded_count += 1
 
             # Micro sleep between batches to yield CPU
-            time.sleep(0.08)
+            self.stop_event.wait(0.08)
 
         self.is_running = False
 
