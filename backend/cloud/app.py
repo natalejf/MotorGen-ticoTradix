@@ -249,6 +249,32 @@ def create_app(settings:Settings):
     @app.get('/api/cloud/jobs/{key}')
     def job(key:str,request:Request):return queue.get(auth.user(request)['id'],key)
 
+    @app.get('/api/cloud/jobs/{key}/candidates/{candidate_id}/trades')
+    def cloud_trade_history(key:str,candidate_id:str,request:Request,offset:int=0,limit:int=100,download:bool=False):
+        import hashlib
+        from backend.trade_history import page,csv_text
+        from fastapi.responses import PlainTextResponse
+        user=auth.user(request);job=queue.get(user['id'],key)
+        result=job['result'] or job['progress']
+        candidate=next((c for c in result.get('candidates',[]) if c['strategy']['id']==candidate_id),None)
+        if not candidate:
+            try:
+                saved=db.document(user['id'],'strategy',candidate_id)
+                if saved.get('trade_job_id')==key:candidate=saved
+            except KeyError:pass
+        if not candidate:raise HTTPException(404,'Candidato no encontrado en tu trabajo.')
+        path=settings.data_dir.resolve()/'users'/user['id']/'jobs'/key/'trades'/(hashlib.sha256(candidate_id.encode()).hexdigest()+'.json')
+        path.resolve().relative_to(settings.data_dir.resolve())
+        if path.exists():
+            stored=json.loads(path.read_text(encoding='utf-8'))
+            candidate=dict(candidate,trades=stored['trades'],trades_complete=stored['complete'],audit=stored['audit'])
+        if download:
+            try:value=csv_text(candidate)
+            except ValueError as exc:raise HTTPException(409,str(exc))
+            return PlainTextResponse(value,media_type='text/csv',headers={'Content-Disposition':'attachment; filename="operaciones.csv"'})
+        if offset<0 or not 1<=limit<=500:raise HTTPException(422,'Paginación inválida')
+        return page(candidate,offset,limit)
+
     @app.post('/api/cloud/jobs/{key}/cancel')
     def cancel(key:str,request:Request):return queue.cancel(auth.user(request)['id'],key)
 
@@ -261,7 +287,7 @@ def create_app(settings:Settings):
         if job['kind']!='generation':raise HTTPException(422,'Selecciona un trabajo de generación.')
         result=job['result'] or job['progress'];candidate=next((c for c in result.get('candidates',[]) if c['strategy']['id']==req.strategy_id),None)
         if not candidate:raise HTTPException(404,'Candidato no encontrado en tu trabajo.')
-        value=dict(candidate,folder=req.folder,saved_at=time.strftime('%Y-%m-%d %H:%M:%S'))
+        value=dict(candidate,trade_job_id=req.job_id,folder=req.folder,saved_at=time.strftime('%Y-%m-%d %H:%M:%S'))
         db.save_document(user['id'],'strategy',req.strategy_id,value)
         return {'ok':True}
 
@@ -330,6 +356,12 @@ def create_app(settings:Settings):
 
     @app.get('/cloud.css')
     def stylesheet():return FileResponse(FRONTEND/'cloud.css',media_type='text/css')
+
+    @app.get('/trade-ledger.css')
+    def trade_stylesheet():return FileResponse(FRONTEND/'trade-ledger.css',media_type='text/css')
+
+    @app.get('/trade-ledger.js')
+    def trade_script():return FileResponse(FRONTEND/'trade-ledger.js',media_type='text/javascript')
 
     @app.get('/cloud.js')
     def script():return FileResponse(FRONTEND/'cloud.js',media_type='text/javascript')

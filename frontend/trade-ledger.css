@@ -1,0 +1,13 @@
+.trade-ledger-tools{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:10px;font-size:12px}
+.trade-ledger-tools button{background:var(--card,#181820);color:inherit;border:1px solid var(--line,#33333f);border-radius:6px;padding:6px 10px;font:inherit;cursor:pointer}
+.trade-ledger-tools button:disabled{opacity:.4;cursor:default}
+.trade-ledger-tools button:focus-visible,.trade-ledger-tools a:focus-visible{outline:2px solid var(--gold,#b5b5c5);outline-offset:3px}
+.trade-ledger-context{color:var(--muted,#a0a0ab);font-size:12px;margin-bottom:10px;line-height:1.6}
+.trade-ledger-scroll{overflow:auto;max-height:480px;border:1px solid var(--line,#22222a);border-radius:8px}
+.trade-ledger-table{width:100%;white-space:nowrap;text-align:left;font-size:12px;border-collapse:collapse}
+.trade-ledger-table th,.trade-ledger-table td{padding:8px 12px;border-bottom:1px solid var(--line,#22222a);font-variant-numeric:tabular-nums}
+.trade-ledger-table th{position:sticky;top:0;background:var(--card,#15151c);color:var(--muted,#a0a0ab);z-index:1}
+.trade-ledger-tools a{color:inherit;text-decoration:underline;text-underline-offset:3px}
+.trade-ledger-dialog{max-width:95vw;width:1400px}
+.trade-ledger-tools [hidden]{display:none}
+.trade-ledger-audit{max-height:280px;overflow:auto;white-space:pre-wrap;font-size:11px;color:var(--muted,#a0a0ab);padding:12px}

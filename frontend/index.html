@@ -14,7 +14,7 @@
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="proppass.css?v=2.5.1">
   <link rel="stylesheet" href="theme.css">
-</head>
+<link rel="stylesheet" href="/trade-ledger.css"></head>
 <body class="bg-[#08080a] text-white min-h-screen antialiased selection:bg-white selection:text-black">
 
   <!-- ================================================================== -->
@@ -1789,24 +1789,7 @@
           </div>
         </div>
         <div class="p-4 rounded-lg bg-[#0c0c10] border border-[#22222a]">
-          <h4 class="text-xs font-semibold text-[#a0a0ab] uppercase tracking-wider mb-2">Historial de Operaciones</h4>
-          <div class="overflow-x-auto max-h-48">
-            <table class="w-full text-left">
-              <thead>
-                <tr class="border-b border-[#22222a] text-[10px] text-[#71717a] uppercase">
-                  <th class="py-1 px-3">#</th>
-                  <th class="py-1 px-3">Tipo</th>
-                  <th class="py-1 px-3">Fecha Entrada</th>
-                  <th class="py-1 px-3">Entrada</th>
-                  <th class="py-1 px-3">Salida</th>
-                  <th class="py-1 px-3">PnL USD</th>
-                  <th class="py-1 px-3">Pips</th>
-                  <th class="py-1 px-3">Motivo</th>
-                </tr>
-              </thead>
-              <tbody id="trades-table-body"></tbody>
-            </table>
-          </div>
+          <div id="trade-ledger"></div>
         </div>
       </div>
       <div class="p-6 border-t border-[#22222a] flex items-center justify-between bg-[#0e0e12]">
@@ -2188,5 +2171,6 @@
   <script src="perps-connections.js?v=1.1.0"></script>
   <script src="perps-algorithms.js?v=2.7.0"></script>
   <script src="history.js"></script>
+<script src="/trade-ledger.js"></script>
 </body>
 </html>

@@ -1260,7 +1260,11 @@ async function openCandidateModal(candidateId) {
     document.getElementById('modal-risk-rules').innerHTML = rulesDesc.risk_rules.map(r => `<li>${r}</li>`).join('');
 
     // Populate Trades Table
-    renderTradesTable(cand.trades_sample || []);
+    window.TradeLedger.mount(document.getElementById('trade-ledger'),{
+      url:`/api/candidate/${encodeURIComponent(cand.strategy.id)}/trades`,
+      csvUrl:`/api/candidate/${encodeURIComponent(cand.strategy.id)}/trades.csv`,
+      replayUrl:`/api/candidate/${encodeURIComponent(cand.strategy.id)}/trade-replay`
+    });
 
     // Render Equity Chart
     renderEquityCurveChart(cand.equity_curve || []);
@@ -1357,23 +1361,6 @@ function renderEquityCurveChart(curve) {
       }
     }
   });
-}
-
-function renderTradesTable(trades) {
-  const tbody = document.getElementById('trades-table-body');
-  if (!tbody) return;
-  tbody.innerHTML = trades.map(t => `
-    <tr class="border-b border-[#181820] hover:bg-[#15151c] transition-colors">
-      <td class="py-2 px-3 text-xs text-[#71717a]">#${t.trade_num}</td>
-      <td class="py-2 px-3 text-xs"><span class="tn-badge ${t.direction === 'BUY' ? 'tn-badge-white' : ''}">${t.direction}</span></td>
-      <td class="py-2 px-3 text-xs font-mono text-[#a0a0ab]">${t.entry_time.split(' ')[0]}</td>
-      <td class="py-2 px-3 text-xs font-mono text-white">${t.entry_price}</td>
-      <td class="py-2 px-3 text-xs font-mono text-white">${t.exit_price}</td>
-      <td class="py-2 px-3 text-xs font-mono font-semibold ${t.pnl_usd >= 0 ? 'text-white' : 'text-[#888894]'}">${t.pnl_usd >= 0 ? '+' : ''}$${t.pnl_usd.toFixed(2)}</td>
-      <td class="py-2 px-3 text-xs font-mono text-[#a0a0ab]">${t.pips}</td>
-      <td class="py-2 px-3 text-xs text-[#71717a]">${t.exit_reason}</td>
-    </tr>
-  `).join('');
 }
 
 async function runDeepValidation(candidateId) {

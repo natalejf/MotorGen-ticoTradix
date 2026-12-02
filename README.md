@@ -112,3 +112,30 @@ Para mantener los datos siempre al día de forma desatendida:
 python auto_updater.py
 ```
 La API ya inicia el mantenimiento diario a las 03:00 UTC (00:00 de Argentina). Este comando permite ejecutarlo como servicio independiente para los 34 instrumentos: M15 de cinco años, M30 de diez y H1/H4/D1 según cobertura. Usa el mismo bloqueo y auditoría; no hace falta iniciar ambos. Consulta `deploy/README.md` para ver fuentes, intervalos pendientes y retención.
+
+
+### 3. Auditar las operaciones de un algoritmo
+
+La ficha de análisis conserva todas las operaciones del backtest principal de los
+algoritmos nuevos, con páginas de 100 registros, acceso a la primera/última página
+y exportación CSV completa. Incluye vela de señal, velas de entrada/salida, precios,
+tamaño del modelo, PnL, barras mantenidas y motivo de salida. La señal verificada
+corresponde a las condiciones y filtros usados por el simulador en la vela cerrada
+anterior; no significa que una orden se haya ejecutado en un bróker.
+
+El detalle desplegable conserva reglas, rango realmente evaluado, temporalidad de
+confirmación, fuente/revisión de datos y costes efectivos. Las horas identifican
+velas: OHLC no permite conocer el instante exacto de un fill intravela. Los trades
+del backtest principal no se mezclan con holdout, Walk Forward o universos simulados.
+
+Los guardados antiguos que solo contienen las primeras 15/50 operaciones se muestran
+como incompletos. El botón de reconstrucción local ejecuta un cálculo separado con
+los datos disponibles hoy, informa si faltaban los costes originales y no sobrescribe
+las métricas ni el archivo original. No se exporta una muestra como historial completo.
+
+En Cloud los historiales completos se conservan como archivos privados dentro de
+`users/<usuario>/jobs/<trabajo>/trades/`; el progreso y la base de datos guardan sus
+referencias. La biblioteca mantiene acceso al historial aunque el candidato salga
+del Top N. Es necesario respaldar también el volumen de datos privados del servidor.
+La comprobación contra ejecuciones reales requiere contrastar señales y fills en la
+cuenta demo de cada plataforma; estas fichas documentan la simulación.

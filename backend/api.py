@@ -320,7 +320,8 @@ def create_portfolio(req: CreatePortfolioRequest):
 
 @app.get("/api/strategies/saved")
 def list_saved_strategies():
-    return StrategyRecord.list_all()
+    from backend.trade_history import summary
+    return [summary(c) for c in StrategyRecord.list_all()]
 
 @app.get("/api/portfolios")
 def list_portfolios():
@@ -618,60 +619,56 @@ def get_candidates(
     if multiverse_only:
         candidates = [c for c in candidates if c.get("validation", {}).get("multiverse", {}).get("passed") is True]
 
-    return candidates
+    from backend.trade_history import summary
+    return [summary(c) for c in candidates]
 
 @app.get("/api/candidate/{candidate_id}")
 def get_candidate_detail(candidate_id: str):
-    # 1. Search in live engine memory
-    candidates = genetic_engine.get_candidates()
-    for c in candidates:
-        if c["strategy"]["id"] == candidate_id:
-            return c
-
-    # 2. Search in saved strategies on disk
+    for candidate in genetic_engine.get_candidates():
+        if candidate['strategy']['id']==candidate_id:return candidate
     try:
-        rec = StrategyRecord.load(candidate_id)
-        st_data = rec.data.get("strategy", rec.data)
-        strat = Strategy.from_dict(st_data)
+        rec=StrategyRecord.load(candidate_id)
+    except FileNotFoundError:raise HTTPException(404,'Estrategia no encontrada.')
+    strat=Strategy.from_dict(rec.data.get('strategy',rec.data))
+    return dict(rec.data,strategy=strat.to_dict(),rules_desc=strat.to_human_description(),
+                indicators_used=strat.get_used_indicators(),equity_curve=rec.data.get('equity_curve',[]))
 
-        equity_curve = rec.data.get("equity_curve")
-        trades = rec.data.get("trades_sample", rec.data.get("trades", []))
-        metrics = rec.data.get("metrics", {})
 
-        if not equity_curve or not trades:
-            try:
-                df = data_manager.load_data(strat.symbol, strat.timeframe, source=strat.data_source)
-                init_cap = float(metrics.get("initial_capital", 10000.0))
-                res = backtester.run_backtest(strat, df, initial_deposit=init_cap)
-                equity_curve = res.equity_curve
-                trades = res.trades[:50]
-                if not metrics or "sharpe_ratio" not in metrics:
-                    metrics = res.metrics
-            except Exception as be_err:
-                print(f"Error backtesting saved strategy: {be_err}")
+@app.get('/api/candidate/{candidate_id}/trades')
+def candidate_trades(candidate_id:str,offset:int=0,limit:int=100):
+    from backend.trade_history import page
+    if offset<0 or not 1<=limit<=500:raise HTTPException(422,'Paginación inválida')
+    return page(get_candidate_detail(candidate_id),offset,limit)
 
-        sparkline = rec.data.get("sparkline")
-        if not sparkline and equity_curve:
-            sparkline = [e["equity"] for e in equity_curve[::max(1, len(equity_curve)//25)]]
 
-        return {
-            "strategy": strat.to_dict(),
-            "metrics": metrics,
-            "equity_curve": equity_curve or [],
-            "sparkline": sparkline or [],
-            "trades_sample": trades or [],
-            "rules_desc": strat.to_human_description(),
-            "indicators_used": strat.get_used_indicators(),
-            "validation": rec.data.get("validation", {}),
-            "batch_name": rec.data.get("batch_name", ""),
-            "folder": rec.data.get("folder", "General"),
-            "saved_at": rec.data.get("saved_at", "")
-        }
-    except Exception:
-        import traceback
-        traceback.print_exc()
+@app.get('/api/candidate/{candidate_id}/trades.csv')
+def candidate_trades_csv(candidate_id:str):
+    from backend.trade_history import csv_text
+    try:value=csv_text(get_candidate_detail(candidate_id))
+    except ValueError as exc:raise HTTPException(409,str(exc))
+    return PlainTextResponse(value,media_type='text/csv',headers={'Content-Disposition':'attachment; filename="operaciones.csv"'})
 
-    raise HTTPException(status_code=404, detail="Estrategia no encontrada.")
+
+@app.post('/api/candidate/{candidate_id}/trade-replay')
+def candidate_trade_replay(candidate_id:str):
+    from backend.trade_history import ledger
+    candidate=get_candidate_detail(candidate_id);strategy=Strategy.from_dict(candidate['strategy'])
+    audit=candidate.get('audit',{});scope=audit.get('data') or {}
+    try:
+        df=data_manager.load_data(strategy.symbol,strategy.timeframe,source=strategy.data_source,
+            start_date=strategy.research_start_date,end_date=strategy.research_end_date)
+        if scope.get('first_bar'):df=df.loc[scope['first_bar']:scope['last_bar']]
+        higher_scope=audit.get('higher_timeframe_data') or {}
+        higher=data_manager.load_data(strategy.symbol,strategy.mtf_timeframe,source=higher_scope.get('source',strategy.data_source)) if strategy.mtf_timeframe else None
+        if higher is not None and higher_scope.get('first_bar'):higher=higher.loc[higher_scope['first_bar']:higher_scope['last_bar']]
+        settings=audit.get('backtest_settings') or dict(initial_deposit=candidate.get('metrics',{}).get('initial_capital',10000))
+        result=backtester.run_backtest(strategy,df,htf_df=higher,**settings)
+    except Exception as exc:raise HTTPException(422,'No se pudo reconstruir el backtest con la fuente guardada: '+str(exc)[:200])
+    replay=dict(strategy=candidate['strategy'],metrics=result.metrics,trades=result.trades,trades_complete=True,audit=result.audit)
+    value=ledger(replay);value.update(origin='recalculated',warning='Reconstrucción con los datos disponibles hoy; no sustituye el resultado original.',
+        original_count=candidate.get('metrics',{}).get('total_trades'),original_settings_known=bool(audit.get('backtest_settings')))
+    return value
+
 
 class ValidateCandidateRequest(BaseModel):
     wf_mode: str = "validation"       # "validation" | "reoptimization"

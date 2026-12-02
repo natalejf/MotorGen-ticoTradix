@@ -348,6 +348,7 @@ def _worker_eval(payload: Tuple[Dict[str, Any], float]) -> Dict[str, Any]:
         "equity_curve": res.equity_curve,
         "trades": res.trades,
         "drawdown_curve": res.drawdown_curve,
+        "audit": res.audit,
     }
 
 
@@ -1110,7 +1111,7 @@ class GeneticEngine:
                         metrics=r["metrics"],
                         equity_curve=r["equity_curve"],
                         trades=r["trades"],
-                        drawdown_curve=r["drawdown_curve"]
+                        drawdown_curve=r["drawdown_curve"],audit=r.get("audit",{})
                     ))
                 return results
             except Exception as e:
@@ -1203,6 +1204,9 @@ class GeneticEngine:
                 "equity_curve": res.equity_curve,
                 "sparkline": [e["equity"] for e in res.equity_curve[::max(1, len(res.equity_curve)//25)]],
                 "trades_sample": res.trades[:15],
+                "trades": res.trades,
+                "trades_complete": len(res.trades)==int(m["total_trades"]),
+                "audit": getattr(res,"audit",{}),
                 "rules_desc": individual.to_human_description(),
                 "indicators_used": individual.get_used_indicators(),
                 "signature": sig,

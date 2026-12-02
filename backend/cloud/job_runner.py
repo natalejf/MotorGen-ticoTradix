@@ -11,12 +11,19 @@ def atomic(path,value):
     temporary.write_text(json.dumps(value,allow_nan=False,default=str),encoding='utf-8');temporary.replace(path)
 
 
-def compact(candidate):
+def compact(candidate,root=None):
     value=dict(candidate)
     curve=value.get('equity_curve',[])
     if len(curve)>400:
         value['equity_curve']=curve[::max(1,len(curve)//399)]+[curve[-1]]
         value['display_curve_sampled']=True
+    if root is not None and 'trades' in value:
+        import hashlib
+        from backend.trade_history import ledger
+        directory=Path(root)/'trades';directory.mkdir(exist_ok=True)
+        path=directory/(hashlib.sha256(value['strategy']['id'].encode()).hexdigest()+'.json')
+        if not path.exists():atomic(path,ledger(value))
+        value['trade_history_available']=True
     value.pop('trades',None)
     return value
 
@@ -41,10 +48,10 @@ def run(directory):
         while engine.is_running:
             if (root/'STOP').exists():engine.stop_exploration()
             if time.monotonic()-last>=2:
-                atomic(root/'progress.json',dict(status=engine.get_status(),candidates=[compact(c) for c in engine.get_candidates()],neural=engine.get_neural_tree()))
+                atomic(root/'progress.json',dict(status=engine.get_status(),candidates=[compact(c,root) for c in engine.get_candidates()],neural=engine.get_neural_tree()))
                 last=time.monotonic()
             time.sleep(.25)
-        atomic(root/'result.json',dict(status=engine.get_status(),candidates=[compact(c) for c in engine.get_candidates()],neural=engine.get_neural_tree()))
+        atomic(root/'result.json',dict(status=engine.get_status(),candidates=[compact(c,root) for c in engine.get_candidates()],neural=engine.get_neural_tree()))
         if any('Error en la exploración:' in str(line) for line in engine.log_messages):raise RuntimeError('GENERATION_FAILED')
     elif payload['kind']=='retest':
         from backend.validation import ValidationSuite

@@ -35,13 +35,15 @@ class BacktestResult:
         metrics: Dict[str, Any],
         equity_curve: List[Dict[str, Any]],
         trades: List[Dict[str, Any]],
-        drawdown_curve: List[Dict[str, Any]]
+        drawdown_curve: List[Dict[str, Any]],
+        audit: Optional[Dict[str, Any]] = None
     ):
         self.strategy_id = strategy_id
         self.metrics = metrics
         self.equity_curve = equity_curve
         self.trades = trades
         self.drawdown_curve = drawdown_curve
+        self.audit = audit or {}
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -49,7 +51,8 @@ class BacktestResult:
             "metrics": self.metrics,
             "equity_curve": self.equity_curve,
             "trades": self.trades,
-            "drawdown_curve": self.drawdown_curve
+            "drawdown_curve": self.drawdown_curve,
+            "audit": self.audit
         }
 
 
@@ -602,6 +605,10 @@ class Backtester:
                     "bars_held": int(tr_bars[k]),
                     "exit_reason": REASON_LABELS.get(int(tr_reason[k]), "Exit"),
                     "balance_after": float(tr_bal_after[k]),
+                    "signal_bar_time": time_strs[int(tr_entry_idx[k])-1],
+                    "entry_signal_verified": bool(buy_arr[int(tr_entry_idx[k])-1] if tr_dir[k]==1 else sell_arr[int(tr_entry_idx[k])-1]),
+                    "entry_order_type": strategy.entry_order_type,
+                    "time_precision": "bar_only",
                 }
                 if tr_avg_levels[k] > 0:
                     rec["averaged_levels"] = int(tr_avg_levels[k])
@@ -710,13 +717,28 @@ class Backtester:
         }
 
         strategy.metrics = metrics
+        def scope(frame):
+            if frame is None or frame.empty:return None
+            dataset=frame.attrs.get('dataset',{})
+            return dict(first_bar=str(frame.index[0]),last_bar=str(frame.index[-1]),bars=len(frame),
+                source=frame.attrs.get('data_source',strategy.data_source),revision=dataset.get('revision'),
+                source_files=dataset.get('timeframes',{}),timezone=str(frame.index.tz) if frame.index.tz is not None else 'unspecified')
+        audit=dict(version=1,scope='main_backtest',timing='bar_close_next_open',data=scope(df),higher_timeframe_data=scope(htf_df),
+            effective_costs=dict(spread_price=float(spread),slippage_price=float(slippage),pip_size=float(pip_size),point_value=float(point_val)),
+            backtest_settings=dict(initial_deposit=float(capital),custom_spread_pips=custom_spread_pips,
+                custom_slippage_pips=custom_slippage_pips,commission_per_lot=commission_per_lot,
+                swap_long_per_lot=swap_long_per_lot,swap_short_per_lot=swap_short_per_lot,modeling_mode=modeling_mode),
+            trade_count=int(total_trades),trades_recorded=len(trades),complete=not lightweight,
+            timestamp_precision='bar_only',execution_verified_in_broker=False,
+            closed_trade_pnl_usd=round(sum(t['pnl_usd'] for t in trades),2) if not lightweight else None,
+            balance_change_usd=metrics['total_return_usd'])
 
         return BacktestResult(
             strategy_id=strategy.id,
             metrics=metrics,
             equity_curve=equity_curve,
             trades=trades,
-            drawdown_curve=drawdown_curve
+            drawdown_curve=drawdown_curve,audit=audit
         )
 
 
