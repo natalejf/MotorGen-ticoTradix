@@ -133,13 +133,70 @@ Alternativa: ejecutar el importador existente dentro del contenedor worker:
 
 ```sh
 docker compose --env-file .env.cloud -f compose.cloud.yml exec worker \
-  python -m backend.market_package
+  python -m backend.verified_history --download
 ```
 
 La descarga puede tardar bastante; debe hacerla el administrador. Los históricos
 son compartidos, pero las estrategias, resultados y trabajos son privados.
 No copies `data/perps`, contraseñas, la base local ni claves de terminales al
 volumen público de históricos.
+
+### OHLCV verificado y mantenimiento diario
+
+La base activa exige una ventana de al menos diez años naturales por instrumento.
+El constructor descarga y verifica Dukascopy para Forex, metales e índices CFD;
+Bitstamp para BTCUSD. Si el archivo directo está incompleto, admite como fuente
+primaria el espejo Dukascopy de ForexSB cuando su serie OHLCV completa supera los
+diez años y pasa la auditoría. Cada instrumento conserva una sola fuente coherente;
+las otras se usan para contraste, sin pegar sus volúmenes a precios de otra fuente. Se rechazó la
+transformación `max(1, volume)` encontrada en un descargador externo. HistData no
+se usa para completar volumen faltante. En Forex, el volumen es el publicado por
+el proveedor (suma de volúmenes de mejores precios de sus ticks); no representa
+el total negociado en todo el mercado Forex. El espejo se identifica como
+`forexsb_provider_volume`, sin afirmar que su escala sea idéntica al archivo directo.
+BTC conserva volumen de su exchange. No se cambia de escala/fuente durante el
+mantenimiento diario: las series del espejo se renuevan desde ese mismo espejo.
+
+Cada manifest incluye la fuente, el tipo de volumen, conteo de meses/velas,
+ceros originales, huecos mayores a 72 horas, comparación de precios y hashes.
+Las sesiones cerradas y festivos pueden producir huecos; no se insertan velas ni
+se inventa volumen. Una discrepancia relevante o un mes faltante bloquea la
+publicación de ese instrumento. El rango solicitado por un backtest no se recorta
+automáticamente para esconder volumen ausente. Los algoritmos nuevos guardan su
+rango de investigación y el retest lo respeta.
+
+`python -m backend.verified_history --download` prepara o reanuda las fuentes y
+publica las verificadas. `data/history/verified-history.json` conserva el informe
+por par. No hace falta instalar ni ejecutar código de los repositorios comparados.
+
+El servicio Compose `history` actualiza a partir de las **03:00 UTC**, con reintento
+horario si la descarga falla. En Windows el mismo mantenimiento arranca con la
+API local; requiere reiniciar la instancia para cargar el código nuevo y mantener
+el programa encendido. `STRATIX_HISTORY_AUTO_UPDATE=0` deshabilita el arranque local.
+BTC se actualiza por Bitstamp; no se mezcla con cotizaciones de otro proveedor.
+
+Solo se elimina el tramo antiguo después de completar y validar los nuevos datos.
+Se mantiene una ventana móvil de diez años en la base verificada, no un peso exacto
+en bytes: sesiones, compresión y años bisiestos hacen variar ligeramente el tamaño.
+H1/H4/D1 se publican como una revisión coherente mediante manifest atómico; se
+conservan dos revisiones y se purgan cachés fuera de ventana. Los lectores antiguos
+deben reiniciarse para utilizar las rutas de revisiones. Un fallo de descarga o
+escritura conserva la última revisión válida.
+
+Fuentes: [IBar de Dukascopy](https://www.dukascopy.com/client/javadoc/com/dukascopy/api/IBar.html),
+[exportador oficial](https://www.dukascopy.com/api/data/get/historical-data-export),
+[repositorio contrastado](https://github.com/yllvar/fx-historical-data),
+[otra implementación de acceso a Dukascopy](https://github.com/tomas-charvat/Dukascopy_downloader).
+
+### Referencia de alojamiento revisada el 2 de diciembre de 2026
+
+DonWeb, 4 vCPU/16 GB/200 GB: ARS 43.817 por mes o ARS 338.019 por un año, con
+IVA según el configurador consultado. Hostinger KVM 4 con esos recursos: ARS
+24.199/mes equivalente al contratar 24 meses, sin IVA. DonWeb, 8 vCPU/32 GB/400 GB:
+ARS 85.823 mensual o ARS 662.063 anual con IVA; Hostinger KVM 8: ARS 48.299/mes
+equivalente con 24 meses, sin IVA. Son cotizaciones promocionales, no precios
+garantizados de renovación. No se contrató ningún servicio. Confirmar en el carrito
+duración de descuentos, impuestos y política de CPU sostenida antes de comprar.
 
 ## Actualizaciones y trabajos activos
 

@@ -27,6 +27,29 @@ app = FastAPI(
     version="1.0.0"
 )
 
+from backend.history_maintenance import DailyHistory
+daily_history=DailyHistory()
+
+@app.on_event('startup')
+def start_daily_history():daily_history.start()
+
+@app.on_event('shutdown')
+def stop_daily_history():daily_history.stop()
+
+@app.get('/api/history/maintenance/status')
+def daily_history_status():return daily_history.status()
+
+@app.post('/api/history/maintenance/update')
+def daily_history_update():
+    import threading
+    if daily_history.thread and daily_history.thread.is_alive() and daily_history.status().get('status')=='running':
+        return {'started':False}
+    def run():
+        try:daily_history.run()
+        except Exception:pass  # Existing manifest remains active; status file reports download errors.
+    threading.Thread(target=run,daemon=True).start()
+    return {'started':True}
+
 # Enable CORS for local dev and frontend
 app.add_middleware(
     CORSMiddleware,
@@ -81,7 +104,7 @@ def build_package(req: UpdateDataRequest):
     if status.get('status')=='running':
         return {'started':False,'status':status}
     directory=ROOT/'stratix_package';directory.mkdir(parents=True,exist_ok=True)
-    args=[sys.executable,'-u','-m','backend.market_package']
+    args=[sys.executable,'-u','-m','backend.verified_history','--download']
     if req.symbol:
         args.extend(['--symbols',req.symbol])
     with (directory/'download.log').open('ab') as log:

@@ -1081,6 +1081,9 @@ class GeneticEngine:
             frame = dfs_map.get(f'{strategy.symbol}_{strategy.timeframe}')
             if frame is not None and frame.attrs.get('data_source'):
                 strategy.data_source = frame.attrs['data_source']
+                start,end=getattr(self,'date_range',(None,None))
+                strategy.research_start_date=frame.attrs.get('research_start_date',start)
+                strategy.research_end_date=frame.attrs.get('research_end_date',end)
 
         if parallel_workers and parallel_workers > 1 and len(population) > 4:
             try:
@@ -1545,6 +1548,10 @@ class GeneticEngine:
                 key = f"{psym}_{ptf}"
                 try:
                     d = data_manager.load_data(psym, ptf, start_date=start_date, end_date=end_date)
+                    from backend.volume_data import VOLUME_INDICATORS,prepare_volume_history
+                    if VOLUME_INDICATORS.intersection(enabled_indicators):
+                        d=prepare_volume_history(d)
+                        self.log(f"OHLCV de la fuente verificado {key}: {d.index[0]} → {d.index[-1]}. Sin relleno de volumen ni recorte automático.")
                 except Exception as de:
                     self.log(f"⚠ Sin datos para {key}: {de}")
                     continue

@@ -894,7 +894,10 @@ class ValidationSuite:
         
         if df is None:
             from backend.data_manager import data_manager
-            df = data_manager.load_data(strat.symbol, strat.timeframe, source=strat.data_source)
+            selected={key:value for key,value in [('start_date',strat.research_start_date),('end_date',strat.research_end_date)] if value}
+            df = data_manager.load_data(strat.symbol, strat.timeframe, source=strat.data_source,**selected)
+            from backend.volume_data import VOLUME_INDICATORS,prepare_volume_history
+            if VOLUME_INDICATORS.intersection(strat.get_used_indicators()):df=prepare_volume_history(df)
 
         # 1. Full backtest trades (avoid truncated 15-trade sample from candidate card)
         # Always retest the current specification/data; saved trades can be stale.

@@ -263,7 +263,11 @@ class DataManager:
         if not os.path.exists(fpath):
             raise FileNotFoundError(f"Data not found for {symbol} ({timeframe})")
 
-        df = pd.read_parquet(fpath)
+        try:df = pd.read_parquet(fpath)
+        except FileNotFoundError:
+            # A reader can have resolved a revision just before retention rotates it.
+            fpath=self.get_file_path(symbol,timeframe,source)
+            df=pd.read_parquet(fpath)
         actual_source = source or ('yahoo' if os.path.dirname(fpath) == self.data_dir else 'stratix_package' if 'stratix_package' in Path(fpath).parts else source_for(symbol))
         meta = self.archive.metadata(symbol, actual_source) if actual_source != 'yahoo' else None
         if meta and meta['status'] != 'complete':
@@ -271,6 +275,16 @@ class DataManager:
         df.attrs['data_source'] = actual_source
         df.attrs['symbol_metadata'] = dict(ALL_SYMBOLS.get(symbol, {}))
         if meta:
+            if actual_source=='stratix_package' and 'VolumeAvailable' not in df:
+                from backend.volume_data import availability
+                directory=self.archive.root/'stratix_package'/symbol
+                lineage_path=directory/meta.get('provenance_file','provenance.parquet')
+                lineage_path.resolve().relative_to(directory.resolve())
+                if lineage_path.exists():
+                    lineage=pd.read_parquet(lineage_path)
+                    known=availability(lineage,provenance=lineage)
+                    if timeframe!='1h':known=known.resample(timeframe,origin='start_day',label='left',closed='left').agg(lambda x:bool(x.all()))
+                    df['VolumeAvailable']=known.reindex(df.index).fillna(False).astype(bool)
             df.attrs['dataset'] = meta
             if 'point_value' in meta:
                 df.attrs['symbol_metadata']['point_value'] = meta['point_value']

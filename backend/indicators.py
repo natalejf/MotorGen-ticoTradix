@@ -237,8 +237,7 @@ class IndicatorEngine:
     # ==========================================
 
     def volume_sma(self, df: pd.DataFrame, period: int = 20) -> pd.Series:
-        vol = df["Volume"].replace(0, 1.0)
-        return vol.rolling(period).mean().fillna(1.0)
+        return df['Volume'].rolling(period).mean().fillna(0.0)
 
     def obv(self, df: pd.DataFrame, signal: int = 20) -> pd.Series:
         def _compute():
@@ -268,6 +267,7 @@ class IndicatorEngine:
         pos_sum = pd.Series(pos_mf, index=df.index).rolling(period).sum()
         neg_sum = pd.Series(neg_mf, index=df.index).rolling(period).sum()
         mfi_val = 100 - (100 / (1 + pos_sum / neg_sum.replace(0, np.nan)))
+        mfi_val=mfi_val.mask((neg_sum==0)&(pos_sum>0),100.0)
         return mfi_val.fillna(50.0)
 
     # ==========================================
@@ -301,9 +301,9 @@ class IndicatorEngine:
     def vwap(self, df: pd.DataFrame) -> pd.Series:
         """VWAP real ponderado por volumen (typical price * volume acumulado)."""
         tp = (df["High"] + df["Low"] + df["Close"]) / 3.0
-        cum_vol = df["Volume"].replace(0, np.nan).fillna(1.0).cumsum()
-        cum_pv = (tp * df["Volume"].replace(0, np.nan).fillna(1.0)).cumsum()
-        return cum_pv / cum_vol
+        cum_vol = df['Volume'].cumsum()
+        cum_pv = (tp * df['Volume']).cumsum()
+        return cum_pv / cum_vol.replace(0,np.nan)
 
     # ==========================================
     # 6. CYCLE & ADVANCED STRUCTURAL

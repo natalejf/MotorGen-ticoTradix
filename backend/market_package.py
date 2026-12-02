@@ -172,28 +172,33 @@ class MarketPackage:
         if symbol in ('NASDAQ','US30','SPXUSD'):
             meta['point_value']=1.0
         directory = self.directory / symbol
-        atomic_frame(directory / 'provenance.parquet', lineage)
-        for tf in ('1h','4h','1d'):
-            df = frame if tf=='1h' else resample_closed(frame,tf,self.end)
-            path = directory / f'{tf}.parquet'
-            atomic_frame(path, df)
-            meta['timeframes'][tf]={'bars':len(df),'start':str(df.index[0]),'end':str(df.index[-1]),'bytes':path.stat().st_size,
-                'sha256':hashlib.sha256(path.read_bytes()).hexdigest()}
-        atomic_json(directory/'manifest.json',meta)
-        return meta
+        from backend.history_snapshot import publish_snapshot
+        return publish_snapshot(directory,frame,lineage,meta,self.end)
 
     def run(self, symbols=None):
         symbols = symbols or SYMBOLS
         self.state.update(status='running',total=len(symbols))
         with download_lock(self.directory):
             atomic_json(self.state_path,self.state)
+            from backend.historical_data import HistoricalArchive
+            archive=HistoricalArchive(self.root)
+            pending=[s for s in symbols if not (archive.metadata(s,PACKAGE_SOURCE) or {}).get('status')=='complete']
+            if not pending:
+                self.state.update(status='completed',completed=len(symbols))
+                atomic_json(self.state_path,self.state)
+                return self.state
             info = json.loads(unpack_http(self.get('https://data.forexsb.com/datafeed/info/premium.json.gz')))
             for symbol in symbols:
+                existing=archive.metadata(symbol,PACKAGE_SOURCE)
+                if existing and existing.get('status')=='complete':
+                    self.state.setdefault('datasets',{})[symbol]={'status':'complete','preserved':True}
+                    self.state['completed']+=1
+                    continue
                 self.state['current_symbol']=symbol
                 atomic_json(self.state_path,self.state)
                 sources, errors = {}, []
                 for source in ('dukascopy','bitstamp'):
-                    path=self.root/source/symbol/'1h.parquet'
+                    path=archive.path(symbol,'1h',source)
                     if path.exists():
                         sources[source]=validate(pd.read_parquet(path))
                 alias={'NASDAQ':'USATECHIDXUSD','US30':'USA30IDXUSD','SPXUSD':'USA500IDXUSD'}.get(symbol,symbol)

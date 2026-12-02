@@ -169,14 +169,16 @@ def validate(frame):
 
 
 def resample_closed(frame, rule, end):
-    result = frame.resample(rule, origin='start_day', label='left', closed='left').agg(
-        {'Open': 'first', 'High': 'max', 'Low': 'min', 'Close': 'last', 'Volume': 'sum'}).dropna()
+    aggregations={'Open':'first','High':'max','Low':'min','Close':'last','Volume':'sum'}
+    if 'VolumeAvailable' in frame:aggregations['VolumeAvailable']='all'
+    result = frame.resample(rule, origin='start_day', label='left', closed='left').agg(aggregations).dropna()
     return result.loc[result.index + pd.Timedelta(rule) <= end]
 
 
 class HistoricalArchive:
-    def __init__(self, root=ROOT):
+    def __init__(self, root=ROOT, fetcher=None):
         self.root = Path(root)
+        self.fetcher=fetcher or fetch
         self.lock = threading.Lock()
         self.state = {'status': 'idle', 'completed': 0, 'total': 0, 'errors': []}
         self.thread = None
@@ -185,10 +187,21 @@ class HistoricalArchive:
         source = source or source_for(symbol)
         if source not in ('dukascopy', 'bitstamp', 'stratix_package') or symbol not in INSTRUMENTS or timeframe not in ('1h', '4h', '1d'):
             raise ValueError('Unsupported historical dataset')
-        return self.root / source / symbol / f'{timeframe}.parquet'
+        directory=self.root/source/symbol
+        manifest=directory/'manifest.json'
+        if manifest.exists():
+            meta=json.loads(manifest.read_text(encoding='utf-8'))
+            relative=meta.get('timeframes',{}).get(timeframe,{}).get('file')
+            if relative:
+                target=(directory/relative).resolve()
+                target.relative_to(directory.resolve())
+                return target
+        return directory/f'{timeframe}.parquet'
 
     def metadata(self, symbol, source=None):
-        path = self.path(symbol, '1h', source).parent / 'manifest.json'
+        source=source or source_for(symbol)
+        if source not in ('dukascopy','bitstamp','stratix_package') or symbol not in INSTRUMENTS:raise ValueError('Unsupported historical dataset')
+        path = self.root/source/symbol/'manifest.json'
         try:
             return json.loads(path.read_text(encoding='utf-8'))
         except FileNotFoundError:
@@ -213,16 +226,16 @@ class HistoricalArchive:
     def _month(self, symbol, stamp, end):
         source = source_for(symbol)
         instrument, scale, _ = INSTRUMENTS[symbol]
-        path = self.path(symbol, '1h').parent / 'months' / f'{stamp:%Y-%m}.parquet'
+        path = self.root/source/symbol/'months'/f'{stamp:%Y-%m}.parquet'
         next_month = stamp + pd.offsets.MonthBegin(1)
         # Refresh current and previous month, allowing provider corrections.
         immutable_before = end.normalize().replace(day=1) - pd.offsets.MonthBegin(1)
-        if path.exists() and stamp < immutable_before:
+        if path.exists() and (stamp < immutable_before or (next_month<=end and path.stat().st_mtime>=end.normalize().timestamp())):
             return pd.read_parquet(path)
         if source == 'dukascopy':
             url = f'http://datafeed.dukascopy.com/datafeed/{instrument}/{stamp.year}/{stamp.month-1:02d}/BID_candles_hour_1.bi5'
             try:
-                frame = decode_dukascopy(fetch(url), stamp.year, stamp.month, scale)
+                frame = decode_dukascopy(self.fetcher(url), stamp.year, stamp.month, scale)
             except requests.HTTPError as exc:
                 # A few legacy monthly files also return persistent 503. Recover
                 # from daily candles, keeping the same provider and quote side.
@@ -236,7 +249,7 @@ class HistoricalArchive:
             upper = min(next_month, end)
             url = (f'https://www.bitstamp.net/api/v2/ohlc/btcusd/?step=3600&limit=1000'
                    f'&start={int(stamp.timestamp())}&end={int(upper.timestamp())-1}&exclude_current_candle=true')
-            rows = json.loads(fetch(url))['data']['ohlc']
+            rows = json.loads(self.fetcher(url))['data']['ohlc']
             frame = pd.DataFrame(rows)
             if frame.empty:
                 raise ValueError('Bitstamp returned no bars')
@@ -258,13 +271,13 @@ class HistoricalArchive:
         frames = []
         instrument = INSTRUMENTS[symbol][0]
         for day in pd.date_range(stamp, end.normalize() - pd.Timedelta(days=1), freq='D'):
-            path = self.path(symbol, '1h').parent / 'days' / f'{day:%Y-%m-%d}.parquet'
-            if path.exists() and day < end.normalize() - pd.Timedelta(days=1):
+            path = self.root/source_for(symbol)/symbol/'days'/f'{day:%Y-%m-%d}.parquet'
+            if path.exists() and (day < end.normalize() - pd.Timedelta(days=1) or path.stat().st_mtime>=end.normalize().timestamp()):
                 frames.append(pd.read_parquet(path))
                 continue
             url = f'http://datafeed.dukascopy.com/datafeed/{instrument}/{day.year}/{day.month-1:02d}/{day.day:02d}/BID_candles_min_1.bi5'
             try:
-                raw = lzma.decompress(fetch(url))
+                raw = lzma.decompress(self.fetcher(url))
             except requests.HTTPError as exc:
                 # Saturdays have no forex/index quotes. Sundays may have a session.
                 if exc.response.status_code == 404 and day.dayofweek == 5:
@@ -316,6 +329,11 @@ class HistoricalArchive:
             frames, missing = [], []
             with self.lock:
                 self.state['current_symbol'] = symbol
+            previous=self.metadata(symbol)
+            if previous and previous.get('status')=='complete' and pd.Timestamp(previous['requested_end'])>=end and pd.Timestamp(previous['requested_start'])<=start:
+                with self.lock:self.state['completed']+=len(months)
+                atomic_json(self.root/'progress.json',self.state)
+                continue
             with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
                 futures = {pool.submit(self._month, symbol, month, end): month for month in months}
                 for future in concurrent.futures.as_completed(futures):
@@ -338,7 +356,7 @@ class HistoricalArchive:
             if missing and previous and previous['status'] == 'complete':
                 # Preserve last known complete dataset if an incremental update fails.
                 previous['last_update_missing_months'] = sorted(missing)
-                atomic_json(self.path(symbol, '1h').parent / 'manifest.json', previous)
+                atomic_json(self.root/source_for(symbol)/symbol/'manifest.json',previous)
                 continue
             source = source_for(symbol)
             data = {'1h': frame, '4h': resample_closed(frame, '4h', end), '1d': resample_closed(frame, '1d', end)}
@@ -351,16 +369,11 @@ class HistoricalArchive:
                     'volume_kind': 'provider_quote_volume' if source == 'dukascopy' else 'BTC_traded',
                     'aggregation': 'UTC, left-closed; market closures not filled; final open bars excluded',
                     'timeframes': {}}
-            for tf, df in data.items():
-                path = self.path(symbol, tf)
-                atomic_frame(path, df)
-                # Missing hours include scheduled market closures; not a claim of data loss.
-                meta['timeframes'][tf] = {'bars': len(df), 'start': str(df.index[0]), 'end': str(df.index[-1]),
-                                           'bytes': path.stat().st_size}
             # Cash index CFDs use one USD/point here; broker execution uses its own contract specs.
             if symbol in ('NASDAQ', 'US30', 'SPXUSD'):
                 meta['point_value'] = 1.0
-            atomic_json(self.path(symbol, '1h').parent / 'manifest.json', meta)
+            from backend.history_snapshot import publish_snapshot
+            publish_snapshot(self.root/source/symbol,frame,None,meta,end)
         with self.lock:
             self.state['status'] = 'completed' if not self.state['errors'] else 'partial'
             snapshot = dict(self.state)

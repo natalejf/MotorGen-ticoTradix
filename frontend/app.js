@@ -921,9 +921,10 @@ async function triggerDataUpdate() {
   btn.disabled = true;
 
   try {
-    await fetch('/api/update-data', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}) });
-    await loadSymbols();
-    alert('✓ Datos históricos actualizados correctamente.');
+    const response = await fetch('/api/history/maintenance/update', { method: 'POST' });
+    if (!response.ok) throw Error('No se pudo iniciar la actualización.');
+    if (window.historyCatalog) window.historyCatalog.open();
+    else alert('Actualización iniciada. Consulta Datos históricos para verificar el resultado.');
   } catch (err) {
     alert('Error al actualizar datos.');
   } finally {

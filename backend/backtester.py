@@ -326,9 +326,8 @@ class Backtester:
     # SIGNAL ARRAYS (sessions, direction, time rules)
     # ------------------------------------------------------------------
     def generate_signal_arrays(self, df: pd.DataFrame, strategy: Strategy) -> Tuple[np.ndarray, np.ndarray]:
-        if df.attrs.get('dataset', {}).get('volume_kind') == 'mixed_unavailable':
-            if any(name in ('MFI','OBV','VOLUME','VOLUME_SMA','CMF','VWAP') for name in strategy.get_used_indicators()):
-                raise ValueError('Este tramo de HistData no tiene volumen fiable; usa reglas de precio o una fuente con volumen.')
+        from backend.volume_data import VOLUME_INDICATORS,require_volume
+        if VOLUME_INDICATORS.intersection(strategy.get_used_indicators()):require_volume(df)
         n = len(df)
         buy_signals = np.ones(n, dtype=bool) if strategy.buy_conditions else np.zeros(n, dtype=bool)
         for cond in strategy.buy_conditions:
