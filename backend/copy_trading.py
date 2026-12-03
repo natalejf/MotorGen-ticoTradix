@@ -195,7 +195,6 @@ class DeploymentRequest(BaseModel):
     max_daily_loss_pct: float = Field(default=2, ge=0, le=100)
     max_drawdown_pct: float = Field(default=5, ge=0, le=100)
     max_positions: int = Field(default=5, ge=1, le=50)
-    max_spread_points: float = Field(default=50, gt=0, le=10000)
     deviation_points: int = Field(default=10, ge=0, le=1000)
     risk_mode: str = Field(default='RISK_PERCENT',pattern='^(RISK_PERCENT|FIXED_LOT|MULTIPLIER|PROPORTIONAL|MIRROR)$')
     multiplier: float = Field(default=1,gt=0,le=100)
@@ -753,8 +752,9 @@ def install_copy_routes(app):
     @app.patch('/api/copy/deployments/{key}/settings')
     def settings(key:str,req:dict):
         record=required('deployment',key)
+        req.pop('max_spread_points',None)  # Accept older clients without retaining the removed filter.
         editable={'risk_mode','risk_percent','fixed_lot','max_lot','multiplier','max_daily_loss_pct',
-                  'max_drawdown_pct','max_positions','max_spread_points','deviation_points',
+                  'max_drawdown_pct','max_positions','deviation_points',
                   'direction_filter','symbol_whitelist','symbol_map','symbol_filter','sl_tp_mode',
                   'custom_sl_pips','custom_tp_pips','max_daily_gain_pct','max_exposure_per_symbol',
                   'max_total_exposure','equity_protection','max_order_age_seconds','price_scale','quantity_ratio'}
@@ -770,6 +770,7 @@ def install_copy_routes(app):
             raise HTTPException(400,'Ese modo de tamaño requiere una master')
         for field in editable:
             record[field]=validated[field]
+        record.pop('max_spread_points',None)
         record['symbol_map']=validate_symbol_map(record['symbol_map'])
         if record['source_type']=='account':
             from backend.cross_copy import configure_copy

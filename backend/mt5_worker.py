@@ -110,8 +110,6 @@ class MT5Worker:
             raise RuntimeError(f'Sin cotización válida: {symbol}')
         if time.time()-tick.time > 30:
             raise MarketDataUnavailable(f'Cotización obsoleta: {symbol}')
-        if opening and (tick.ask-tick.bid)/info.point > deployment['max_spread_points']:
-            raise RuntimeError(f'Spread excedido: {symbol}')
         return info, tick
 
     def bars(self, symbol, timeframe):

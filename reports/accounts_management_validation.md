@@ -62,3 +62,11 @@ Se detectó que la exclusividad de treinta segundos se renovaba en el hilo que e
 Pasaron 95 pruebas de exclusividad, semántica MT5, sesiones, transporte EA y copia. Las pruebas comprueban un ciclo más largo que el TTL inicial, la ausencia de nuevos lanzamientos durante ese ciclo y el bloqueo irreversible del propietario anterior tras perder la exclusividad. Se añadió telemetría autenticada del EA separada del snapshot para distinguir conexión de procesamiento.
 
 La comprobación de la cuenta del usuario fue de lectura: identidad demo hedging, conexión al broker, permisos de trading, lectura daily_pnl y cotizaciones. No se abrieron operaciones ni se modificaron los límites de spread o riesgo.
+
+
+## Retirada del filtro de spread solicitada por el usuario
+
+Se eliminó la condición de spread máximo del ejecutor, el campo del formulario y su configuración en nuevas asignaciones. Los clientes antiguos pueden enviar el campo sin volver a habilitarlo. Una prueba de apertura simulada con 250 puntos de spread y un límite antiguo de 1 punto verifica que se utilice el ask real y se permita el envío.
+
+En el primer grupo de comprobaciones pasaron 62 casos y falló un caso parametrizado SELL LIMIT sin envío; su repetición aislada pasó, al igual que la prueba nueva de spread. Se volvió a comprobar el módulo de semántica completo para verificar las entradas pendientes.
+La repetición completa del módulo de semántica MT5 terminó con 25 pruebas aprobadas.

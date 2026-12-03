@@ -348,3 +348,13 @@ def test_stop_connector_pauses_entries_without_closing_positions():
     assert result.status_code==200
     assert store.get('worker_control','account1')['stop'] is True
     assert store.get('deployment','deploy1')['state']=='PAUSED'
+
+
+def test_legacy_spread_limit_does_not_block_a_valid_entry(monkeypatch):
+    fake=FakeMT5();worker=MT5Worker(fake,account());d=deployment()
+    d['max_spread_points']=1  # Existing saved assignments may still contain this obsolete value.
+    store.put('deployment',d['id'],d)
+    monkeypatch.setattr(fake,'symbol_info_tick',lambda symbol:NS(bid=1.1,ask=1.1025,time=time.time()))
+    result=worker.open_position(d,'deploy1:wide-spread','EURUSD','BUY',1.09,1.12)
+    assert result is not None and len(fake.sent)==1
+    assert fake.sent[0]['price']==1.1025
