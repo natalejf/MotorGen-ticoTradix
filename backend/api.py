@@ -152,7 +152,25 @@ def update_data(req: UpdateDataRequest):
 # ---------------------------------------------------------------------
 # PORTFOLIO ENDPOINTS
 # ---------------------------------------------------------------------
-from backend.portfolio import StrategyRecord, Portfolio, STRATEGY_DIR, PORTFOLIO_DIR
+from backend.portfolio import StrategyRecord, Portfolio, STRATEGY_DIR, PORTFOLIO_DIR, rename_saved_folder
+
+
+@app.patch('/api/library-folder/{kind}/{folder_name}')
+def rename_library_folder(kind: str, folder_name: str, req: dict):
+    if kind not in ('strategy', 'portfolio'):
+        raise HTTPException(404, 'Biblioteca desconocida.')
+    name = req.get('name')
+    if not isinstance(name, str):
+        raise HTTPException(422, 'Escribe el nombre de la carpeta.')
+    try:
+        rename_saved_folder(STRATEGY_DIR if kind == 'strategy' else PORTFOLIO_DIR, folder_name, name)
+    except FileExistsError as exc:
+        raise HTTPException(409, str(exc))
+    except FileNotFoundError as exc:
+        raise HTTPException(404, str(exc))
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    return {'folder': name}
 from backend.portfolio_engine import portfolio_engine
 from typing import List
 

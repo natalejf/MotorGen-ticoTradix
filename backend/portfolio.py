@@ -34,6 +34,26 @@ def write_saved_json(path,value):
         if temporary and temporary.exists():temporary.unlink()
 
 
+def rename_saved_folder(root: Path, old_name: str, new_name: str):
+    """Rename a library directory without rebuilding or truncating saved records."""
+    for name in (old_name, new_name):
+        if (not name or name != name.strip() or name in ('.', '..')
+                or any(not (c.isalnum() or c in ' _-.()') for c in name) or name.endswith('.')):
+            raise ValueError('Nombre de carpeta inválido.')
+    source, target = root / old_name, root / new_name
+    if source.resolve().parent != root.resolve() or target.resolve().parent != root.resolve():
+        raise ValueError('Carpeta fuera de la biblioteca.')
+    if not source.is_dir():
+        raise FileNotFoundError('La carpeta ya no existe.')
+    if old_name == new_name:
+        return
+    if target.exists():
+        raise FileExistsError('Ya existe una carpeta con ese nombre.')
+    # Preserve exact histories, nested strategy snapshots and backups. Folder
+    # metadata is derived from the containing directory when loading records.
+    source.rename(target)
+
+
 class StrategyRecord:
     """Wrap a candidate strategy with its full metrics and metadata for persistence in folders/batches."""
     def __init__(self, record_dict: Dict[str, Any]):
@@ -66,6 +86,9 @@ class StrategyRecord:
         if not matches:
             raise FileNotFoundError(f"Strategy {strategy_id} not found")
         data = json.loads(matches[0].read_text(encoding="utf-8"))
+        if matches[0].parent != STRATEGY_DIR:
+            data['folder'] = matches[0].relative_to(STRATEGY_DIR).parts[0]
+            data['batch_name'] = data['folder']
         return StrategyRecord(data)
 
     @staticmethod
@@ -98,6 +121,7 @@ class StrategyRecord:
                 data = json.loads(p.read_text(encoding="utf-8"))
                 rel = p.relative_to(STRATEGY_DIR)
                 data["folder"] = rel.parts[0] if len(rel.parts) > 1 else data.get("folder", "General")
+                data['batch_name'] = data['folder']
                 results.append(data)
             except Exception:
                 continue

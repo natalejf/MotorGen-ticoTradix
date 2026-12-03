@@ -1641,7 +1641,9 @@ state.savedStrategiesViewMode = 'folders';
 async function saveSingleStrategy(strategyId) {
   try {
     const defaultFolder = state.selectedSymbol ? `Lote_${state.selectedSymbol}` : 'General';
-    const folderName = prompt('Carpeta / Lote donde guardar esta estrategia:', defaultFolder) || defaultFolder;
+    const answer = prompt('Carpeta / Lote donde guardar esta estrategia:', defaultFolder);
+    if (answer === null || !answer.trim()) return;
+    const folderName = answer.trim();
 
     const res = await fetch('/api/strategy/save', {
       method: 'POST',
@@ -1689,7 +1691,9 @@ async function saveAllApprovedBatch() {
   const dateStr = new Date().toISOString().slice(0, 10);
   const timeStr = new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'}).replace(':', '');
   const defaultBatch = `Lote_${sym}_${tf}_${dateStr}_${timeStr}`;
-  const batchName = prompt(`Nombre de la Carpeta / Lote para guardar las ${state.candidates.length} estrategias aprobadas:`, defaultBatch) || defaultBatch;
+  const answer = prompt(`Nombre de la Carpeta / Lote para guardar las ${state.candidates.length} estrategias aprobadas:`, defaultBatch);
+  if (answer === null || !answer.trim()) return;
+  const batchName = answer.trim();
 
   try {
     const res = await fetch('/api/strategy/batch-save', {
@@ -2929,7 +2933,9 @@ async function openLivePortfolioCandidateModal(candId) {
 window.openLivePortfolioCandidateModal = openLivePortfolioCandidateModal;
 
 async function savePortfolioCandidateFromEngine(candId) {
-  const folder = document.getElementById('input-port-target-folder')?.value?.trim() || 'Portafolios_Principales';
+  const answer = prompt('Carpeta donde guardar este portafolio:', document.getElementById('input-port-target-folder')?.value?.trim() || 'Portafolios_Principales');
+  if (answer === null || !answer.trim()) return;
+  const folder = answer.trim();
   try {
     const res = await fetch('/api/portfolio-engine/save-candidate', {
       method: 'POST',
@@ -2953,8 +2959,9 @@ window.savePortfolioCandidateFromEngine = savePortfolioCandidateFromEngine;
 
 async function saveAllTopPortfoliosBatch() {
   const defaultFolder = `Lote_Portafolios_Top_${new Date().toISOString().slice(0,10)}`;
-  const folder = prompt('Ingresa el nombre de la carpeta para guardar todos los portafolios del Top:', defaultFolder);
-  if (!folder) return;
+  const answer = prompt('Ingresa el nombre de la carpeta para guardar todos los portafolios del Top:', defaultFolder);
+  if (answer === null || !answer.trim()) return;
+  const folder = answer.trim();
 
   try {
     const res = await fetch('/api/portfolio-engine/save-all', {
