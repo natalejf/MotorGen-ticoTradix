@@ -54,7 +54,7 @@ def install_routes(app):
         return FileResponse(store.ROOT/'mt5'/'Stratix_Connector.ex5', filename='Stratix_Connector.ex5')
 
     @app.post('/api/copy/accounts/{key}/ea-key')
-    def pairing(key: str):
+    def pairing(key: str, request: Request):
         account = store.get('account', key)
         if any(d['account_id']==key and d['state']=='ACTIVE' for d in store.listing('deployment')):
             raise HTTPException(409, 'Pausa las asignaciones antes de vincular el EA')
@@ -67,7 +67,7 @@ def install_routes(app):
         account['connection_mode']='EA'
         store.put('account',key,account)
         store.put('worker_control',key,{'stop':False})
-        return dict(account_id=key,token=token,url='http://127.0.0.1:8000',download='/api/copy/ea/download')
+        return dict(account_id=key,token=token,url=str(request.base_url).rstrip('/'),download='/api/copy/ea/download')
 
     @app.get('/api/copy/ea/{key}/poll', response_class=PlainTextResponse)
     def poll(key: str, x_stratix_key: str = Header(default=''), log_events: bool=False, after_event_seq: int=-1):

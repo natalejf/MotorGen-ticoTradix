@@ -136,10 +136,12 @@ def remove_account(record):
     key = record['id']
     native = record.get('platform') == 'NT8'
     ui_key = f"nt:{record.get('connection')}:{record.get('account_name')}" if native else key
-    if any(d.get('state') != 'STOPPED' and
+    occupied = [d for d in listing('deployment') if d.get('state') != 'STOPPED' and
            (d.get('account_id') == key or d.get('ui_account_id') == ui_key or
-            (d.get('source_type') == 'account' and d.get('source_id') == key))
-           for d in listing('deployment')):
+            (d.get('source_type') == 'account' and d.get('source_id') == key))]
+    if occupied:
+        if all(d.get('state') == 'CLOSING' for d in occupied):
+            raise HTTPException(409, 'La estrategia ya está desvinculada. Falta confirmar el cierre con el broker; revisa Cierres pendientes.')
         raise HTTPException(409, 'Desvincula las asignaciones y espera su cierre confirmado antes de eliminar la cuenta.')
     if native:
         try:
@@ -187,6 +189,11 @@ class AccountRequest(BaseModel):
     connection_mode: str = Field(default='PYTHON',pattern='^(PYTHON|EA)$')
     login: int = Field(gt=0)
     server: str = Field(min_length=1, max_length=150)
+
+
+class ConnectionModeRequest(BaseModel):
+    connection_mode: str = Field(pattern='^(PYTHON|EA)$')
+    terminal_path: str = Field(default='', max_length=500)
 
 
 class DeploymentRequest(BaseModel):
@@ -466,6 +473,36 @@ def install_copy_routes(app):
                 (json.dumps(mapping),'account',key))
         return {'symbol_map':mapping}
 
+    @app.patch('/api/copy/accounts/{key}/connection')
+    def change_connection(key: str, req: ConnectionModeRequest):
+        record=required('account',key)
+        if record.get('platform')=='NT8':
+            raise HTTPException(400,'Este ajuste corresponde a cuentas MT5.')
+        if any(d.get('account_id')==key and d.get('state')=='ACTIVE' for d in listing('deployment')):
+            raise HTTPException(409,'Pausa las entradas antes de cambiar el método de conexión.')
+        with connect() as db:
+            active=db.execute('SELECT expires FROM leases WHERE account=?',(key,)).fetchone()
+        if active and active['expires']>time.time():
+            raise HTTPException(409,'Espera a que termine el conector anterior antes de cambiar el método.')
+        terminal_path=req.terminal_path or record.get('terminal_path','')
+        if req.connection_mode=='PYTHON':
+            path=Path(terminal_path).resolve()
+            if not path.is_file() or path.name.lower()!='terminal64.exe':
+                raise HTTPException(400,'Indica la ruta existente de terminal64.exe.')
+            if any(a['id']!=key and a.get('platform')!='NT8' and a.get('connection_mode','PYTHON')=='PYTHON' and
+                   Path(a.get('terminal_path','')).resolve()==path for a in listing('account')):
+                raise HTTPException(409,'Ese terminal ya está vinculado a otra cuenta.')
+            terminal_path=str(path)
+        record.update(connection_mode=req.connection_mode,terminal_path=terminal_path)
+        put('account',key,record)
+        if req.connection_mode=='EA':
+            put('worker_control',key,{'stop':False})
+        put('snapshot',key,dict(at=0,verified_demo=False,positions=[],error='Método actualizado. Esperando conexión del terminal.'))
+        with connect() as db:
+            db.execute('DELETE FROM records WHERE kind=? AND id=?',('connection_check',key))
+        # Assignment identities, magic numbers and closing states are deliberately preserved.
+        return record
+
     @app.post('/api/copy/accounts/{key}/worker')
     def worker(key: str):
         account_record=required('account', key)
@@ -688,6 +725,12 @@ def install_copy_routes(app):
         record = required('deployment', key)
         if action not in ('resume', 'pause', 'close-stop'):
             raise HTTPException(400, 'Acción inválida')
+        if record['state'] == 'CLOSING' and action != 'close-stop':
+            raise HTTPException(409, 'La asignación ya está desvinculada y solo espera confirmar su cierre.')
+        if action == 'close-stop':
+            if record['state'] == 'STOPPED':
+                return record
+            record.setdefault('detached_at', time.time())
         if action == 'resume':
             if record['state'] == 'STOPPED':
                 raise HTTPException(409, 'Crea una nueva asignación para reiniciar una detenida')

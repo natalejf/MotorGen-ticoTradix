@@ -13,7 +13,7 @@ function setup(deployments=[]){
 }
 test('active and closing assignments keep MT5 and Ninja accounts occupied',()=>{
  const c=setup([{account_id:'a',state:'CLOSING'},{account_id:'internal',ui_account_id:'nt:c:Sim101',state:'ACTIVE'},{account_id:'b',state:'STOPPED'}]);
- assert.match(c.linkControls('a'),/Desvincula/);assert.match(c.linkControls('nt:c:Sim101'),/Desvincula/);
+ assert.match(c.linkControls('a'),/verificación de cierre pendiente/);assert.match(c.linkControls('nt:c:Sim101'),/Desvincula/);
  assert.match(c.linkControls('b'),/Vincular algoritmo/);assert.match(c.linkControls('b'),/Vincular portafolio/);
 });
 test('portfolio picker opens a review pinned to the selected account, without starting execution',async()=>{
@@ -55,11 +55,33 @@ test('account cards combine all three platforms and activity is separate from co
  c.data={accounts:[{id:'a',name:'MT5 Demo',server:'Demo',login:123,connected:true,snapshot:{positions:[]}}],deployments:[],masters:[],groups:[],events:[]};
  c.ninja={connections:[{id:'n',connected:true,snapshot:{accounts:[{name:'Sim101',connected:true}]}}],groups:[]};
  c.perps={connections:[{id:'m',name:'MFP Demo',account_id:'mfp-account',verification:{connected:true,checked_at:new Date().toISOString()}}],assignments:[{id:'p',name:'Portfolio',source_type:'portfolio',connection_id:'m',enabled:true,mode:'observe'}]};
- Object.assign(c,{filter:'all',view:'grid',Option:class{},money:()=>'',badge:a=>a.connected?'Conectada':'Sin conexión',empty:()=>'',modes:{},title:String});
+ Object.assign(c,{document:{querySelector:()=>null},filter:'all',view:'grid',Option:class{},money:()=>'',badge:a=>a.connected?'Conectada':'Sin conexión',empty:()=>'',modes:{},title:String});
  vm.runInContext(src.slice(src.indexOf('  function render(){'),src.indexOf('  let refreshing=')),c);c.render();
- assert.match(nodes['accounts-counter'].textContent,/1 MT5 · 1 NinjaTrader · 1 Perps/);
- assert.match(nodes['accounts-perps-cards'].innerHTML,/MFP Demo/);assert.match(nodes['accounts-perps-cards'].innerHTML,/Eliminar cuenta/);
+ assert.match(nodes['accounts-counter'].textContent,/3 cuentas · 3 conectadas/);
+ assert.match(nodes['accounts-cards'].innerHTML,/MFP Demo/);assert.match(nodes['accounts-cards'].innerHTML,/Sim101/);assert.match(nodes['accounts-cards'].innerHTML,/Eliminar cuenta/);
  nodes['accounts-activity'].value='active';c.render();
- assert.equal(nodes['accounts-cards'].innerHTML,'');assert.equal(nodes['accounts-ninja-cards'].innerHTML,'');assert.match(nodes['accounts-perps-cards'].innerHTML,/OBSERVANDO/);
- nodes['accounts-activity'].value='inactive';c.render();assert.equal(nodes['accounts-perps-cards'].innerHTML,'');assert.match(nodes['accounts-cards'].innerHTML,/MT5 Demo/);
+ assert.doesNotMatch(nodes['accounts-cards'].innerHTML,/MT5 Demo|Sim101/);assert.match(nodes['accounts-cards'].innerHTML,/MFP Demo/);
+ nodes['accounts-activity'].value='inactive';c.render();assert.doesNotMatch(nodes['accounts-cards'].innerHTML,/MFP Demo/);assert.match(nodes['accounts-cards'].innerHTML,/MT5 Demo/);
+});
+
+
+test('legacy CLOSING assignments disappear from the account assignment while cleanup remains reserved',()=>{
+ const c=setup([{id:'d',account_id:'a',name:'Removed algo',state:'CLOSING',source_type:'strategy'}]);
+ assert.equal(vm.runInContext("visibleAssigned('a').length",c),0);assert.equal(vm.runInContext("pendingAssigned('a').length",c),1);
+ assert.doesNotMatch(c.assignments('a'),/Removed algo|CLOSING/);
+ assert.match(c.assignments('a'),/Sin estrategia vinculada/);
+});
+
+test('connection repair waits for connector stop and runs configuration only once',async()=>{
+ const c=setup();const calls=[];const form={querySelectorAll:()=>[]};c.dialog={open:true,querySelector:()=>form};
+ c.api=async(url,method)=>{calls.push([url,method]);return {accounts:[{id:'a',connector_active:false}]};};
+ vm.runInContext(src.slice(src.indexOf('  async function withStoppedConnection('),src.indexOf('  function connectionInfo(')),c);
+ let configured=0;await c.withStoppedConnection('a',async()=>++configured);
+ assert.equal(configured,1);assert.deepEqual(calls,[['/api/copy/accounts/a/worker/stop','POST'],['/api/copy/status',undefined]]);
+});
+test('closing the connection dialog cancels configuration after connector stop',async()=>{
+ const c=setup();const form={querySelectorAll:()=>[]};c.dialog={open:true,querySelector:()=>form};
+ c.api=async url=>{if(url==='/api/copy/status')c.dialog.open=false;return {accounts:[{id:'a',connector_active:false}]};};
+ vm.runInContext(src.slice(src.indexOf('  async function withStoppedConnection('),src.indexOf('  function connectionInfo(')),c);
+ let configured=false;await assert.rejects(c.withStoppedConnection('a',async()=>configured=true),/cancelado/);assert.equal(configured,false);
 });

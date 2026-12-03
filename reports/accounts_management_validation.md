@@ -24,3 +24,12 @@ Dos pruebas de test_ninja_bridge.py fallan al esperar HTTP 200 para editar grupo
 - test_second_five_accounts_and_emergency_use_applied_not_edited_scope
 
 Se reprodujeron los mismos dos fallos en una copia aislada del commit base 1655dd7, sin los cambios de esta tarea. No se debilitó el bloqueo de los grupos para hacer pasar estas expectativas antiguas.
+
+
+## Rediseño de tarjetas y recuperación MT5
+
+- Referencia visual consultada: capturas públicas de TradingNote en /docs/cuentas/list.webp y /docs/cuentas/new-account-modal.webp. Se adaptó su estructura de tarjetas, menú de opciones y selector de plataformas a la identidad de Stratix.
+- Cuadrícula única con una acción visible por cuenta. Los estados CLOSING anteriores también desaparecen de las asignaciones en tarjeta y conservan su seguimiento en Cierres pendientes.
+- 85 pruebas Python aprobadas: recuperación EA, cambio EA/Python con CLOSING, identidad y magic preservados, validación de terminales, URL real de vinculación y controles del ejecutor.
+- 11 pruebas Node aprobadas, incluidas cancelación del asistente y desvinculación visible separada del cierre.
+- Revisión visual en navegador con datos ficticios: tarjeta compacta, menú, AccountID y datos persistentes, cambio visual a Python y selector de plataformas mediante tarjetas. No se enviaron órdenes ni se cambiaron las cuentas del usuario.
