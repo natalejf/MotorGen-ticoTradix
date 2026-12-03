@@ -1960,7 +1960,7 @@
           💳 Suscripción & Plan
         </button>
         <button id="tab-btn-license" onclick="switchProfileTab('license')" class="py-3 px-3 border-b-2 border-transparent text-[#8e8e9c] hover:text-white transition-colors">
-          🔑 Licencia NinjaTrader
+          🔑 Licencias y conexiones
         </button>
         <button id="tab-btn-security" onclick="switchProfileTab('security')" class="py-3 px-3 border-b-2 border-transparent text-[#8e8e9c] hover:text-white transition-colors">
           🔒 Seguridad
@@ -2089,15 +2089,24 @@
           </div>
         </div>
 
-        <!-- TAB 3: LICENCIA NINJATRADER -->
+        <!-- TAB 3: LICENCIAS Y CONEXIONES -->
         <div id="profile-tab-content-license" class="space-y-4 hidden">
+          <div class="p-4 rounded-xl bg-[#14141d] border border-[#22222e] space-y-2">
+            <strong class="text-sm text-[#d6ae79]">Perps · MyFundedPerps</strong>
+            <p class="text-[11px] text-[#8e8e9c]">Conecta tu API oficial y selecciona la cuenta desde Cuentas → Añadir cuenta → MyFundedPerps. La API identifica tu cuenta MFP y se guarda protegida; no utiliza la licencia del AddOn NinjaTrader.</p>
+          </div>
+          <div class="p-4 rounded-xl bg-[#14141d] border border-[#22222e] space-y-2">
+            <strong class="text-sm text-[#d6ae79]">MetaTrader 5 · Vinculación por cuenta</strong>
+            <p class="text-[11px] text-[#8e8e9c]">MT5 no utiliza la clave del AddOn de NinjaTrader. Desde Cuentas → Añadir cuenta → MetaTrader 5 registra el login y servidor. Para el EA, cada cuenta tiene su propio AccountID y ConnectionKey; consíguelos desde Configurar EA. El puente Python local usa la instalación del terminal.</p>
+            <p class="text-[11px] text-[#8e8e9c]">Tu suscripción de Stratix gestiona el acceso al programa. Las claves de los conectores identifican la conexión; no sustituyen la licencia de la plataforma ni confirman que la cuenta esté conectada. La ejecución MT5 disponible actualmente requiere una cuenta demo hedging.</p>
+          </div>
           <div class="p-4 rounded-xl bg-[#14141d] border border-[#22222e]">
             <div class="flex items-center justify-between mb-2">
-              <span class="text-[10px] text-[#71717a] uppercase font-mono tracking-wider font-semibold">Clave de Licencia Activa</span>
+              <span class="text-[10px] text-[#71717a] uppercase font-mono tracking-wider font-semibold">NinjaTrader 8 · Clave del AddOn</span>
               <span class="text-[10px] px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-mono">VÁLIDA</span>
             </div>
             <div class="flex items-center gap-2 mb-3">
-              <input id="profile-license-key-input" type="text" readonly value="STX-PRO-9842-8710-LIVE" class="flex-1 bg-[#09090d] border border-[#22222e] rounded-lg px-3 py-2 text-xs font-mono font-bold text-indigo-300 tracking-wider">
+              <input id="profile-license-key-input" type="text" readonly value="" placeholder="Cargando clave…" class="flex-1 bg-[#09090d] border border-[#22222e] rounded-lg px-3 py-2 text-xs font-mono font-bold text-indigo-300 tracking-wider">
               <button type="button" onclick="copyLicenseKeyAction()" class="px-3 py-2 rounded-lg bg-indigo-600/30 hover:bg-indigo-600/50 border border-indigo-500/40 text-indigo-200 font-semibold text-xs flex items-center gap-1 transition-colors">
                 <span>📋</span> Copiar
               </button>

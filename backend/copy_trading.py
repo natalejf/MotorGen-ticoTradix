@@ -131,6 +131,56 @@ def start_local_worker(key):
     return {'status':'starting','pid':process.pid}
 
 
+def remove_account(record):
+    """Forget a local connection only after all of its assignments are stopped."""
+    key = record['id']
+    native = record.get('platform') == 'NT8'
+    ui_key = f"nt:{record.get('connection')}:{record.get('account_name')}" if native else key
+    if any(d.get('state') != 'STOPPED' and
+           (d.get('account_id') == key or d.get('ui_account_id') == ui_key or
+            (d.get('source_type') == 'account' and d.get('source_id') == key))
+           for d in listing('deployment')):
+        raise HTTPException(409, 'Desvincula las asignaciones y espera su cierre confirmado antes de eliminar la cuenta.')
+    if native:
+        try:
+            snapshot = get('ninja_snapshot', record['connection'])
+        except KeyError:
+            snapshot = {}
+        row = next((a for a in snapshot.get('accounts', []) if a.get('name') == record['account_name']), {})
+        if row.get('enabled') or row.get('status') == 'EN PROCESO' or row.get('position_quantity'):
+            raise HTTPException(409, 'Detén el grupo de Futuros antes de quitar esta cuenta.')
+        try:
+            applied = get('ninja_config_ack', record['connection'])
+        except KeyError:
+            applied = {}
+        if applied.get('group_id') and record['account_name'] in applied.get('settings', {}).get('accounts', []):
+            raise HTTPException(409, 'Quita la cuenta del grupo de Futuros y confirma la actualización en el AddOn antes de eliminarla.')
+        try:
+            queue = get('ninja_queue', record['connection'])
+        except KeyError:
+            queue = {}
+        if queue.get('state') not in (None, 'STOPPED', 'COMPLETED') and any(
+                item.get('state') not in ('STOPPED', 'COMPLETED') and
+                record['account_name'] in item.get('settings', {}).get('accounts', [])
+                for item in queue.get('items', [])):
+            raise HTTPException(409, 'La cuenta tiene una asignación pendiente en Futuros. Retírala de la cola primero.')
+    with connect() as db:
+        active = db.execute('SELECT expires FROM leases WHERE account=?', (key,)).fetchone()
+        if not native and active and active['expires'] > time.time():
+            raise HTTPException(409, 'Detén primero el conector desde la tarjeta de la cuenta.')
+        db.execute('DELETE FROM records WHERE id=? AND kind IN (\'account\',\'snapshot\',\'connection_check\',\'ea_key\')', (key,))
+    put('worker_control', key, {'stop': True})
+    for master in listing('master'):
+        if master['account_id'] == key:
+            with connect() as db:
+                db.execute('DELETE FROM records WHERE kind=? AND id=?', ('master', master['id']))
+    for group in listing('group'):
+        if key in group.get('account_ids', []):
+            group['account_ids'].remove(key)
+            put('group', group['id'], group)
+    return {'status': 'deleted'}
+
+
 class AccountRequest(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     terminal_path: str = Field(default='', max_length=500)
@@ -303,17 +353,77 @@ def install_copy_routes(app):
     def status():
         accounts = listing('account')
         for account in accounts:
+            with connect() as db:
+                worker_lease = db.execute('SELECT expires FROM leases WHERE account=?', (account['id'],)).fetchone()
+            account['connector_active'] = bool(worker_lease and worker_lease['expires'] > time.time())
             try:
-                snapshot = get('snapshot', account['id'])
+                candidates=[]
+                for kind in ('snapshot', 'connection_check'):
+                    try:
+                        candidates.append(get(kind, account['id']))
+                    except KeyError:
+                        pass
+                if not candidates:
+                    raise KeyError(account['id'])
+                snapshot = max(candidates, key=lambda s: max(s.get('at', 0), s.get('checked_at', 0)))
                 account['snapshot'] = snapshot
-                account['connected'] = time.time()-snapshot.get('at', 0) < 15
+                account['connected'] = 0 <= time.time()-snapshot.get('at', 0) < 15 and not snapshot.get('error')
             except KeyError:
                 account['connected'] = False
         with connect() as db:
             events = [dict(row) for row in db.execute('SELECT * FROM events ORDER BY seq DESC LIMIT 100')]
         return dict(accounts=accounts, deployments=listing('deployment'), events=events,
                     masters=listing('master'),groups=listing('group'),
+                    hidden_native_accounts=[r['id'] for r in listing('hidden_native_account')],
                     connector='MT5 local / demo', real_trading_enabled=False)
+
+    @app.post('/api/copy/connections/check')
+    def check_connections():
+        from concurrent.futures import ThreadPoolExecutor
+
+        def check(record):
+            key = record['id']
+            if record.get('platform') == 'NT8':
+                return {'id': key, 'status': 'heartbeat', 'detail': 'Requiere el puente conectado'}
+            if record.get('connection_mode') == 'EA':
+                from backend.ea_bridge import EABroker
+                from backend.mt5_connection_check import inspect_terminal
+                try:
+                    broker = EABroker(record)
+                    broker.read_timeout = 2.5
+                    broker.read_retries = 0
+                    snapshot = inspect_terminal(broker, record)
+                    put('connection_check', key, dict(snapshot, checked_at=time.time()))
+                    return {'id': key, 'status': 'connected'}
+                except Exception as error:
+                    snapshot = dict(at=0, verified_demo=False, positions=[],
+                                    error=f'EA sin conexión verificada: {error}. Revisa el EA y WebRequest en MT5.')
+                    put('connection_check', key, dict(snapshot, checked_at=time.time()))
+                    return {'id': key, 'status': 'disconnected'}
+            # A running connector owns this terminal; its heartbeat is authoritative.
+            with connect() as db:
+                active = db.execute('SELECT expires FROM leases WHERE account=?', (key,)).fetchone()
+            if active and active['expires'] > time.time():
+                return {'id': key, 'status': 'heartbeat'}
+            try:
+                result = subprocess.run([sys.executable, '-m', 'backend.mt5_connection_check'],
+                    input=json.dumps(record), capture_output=True, text=True, timeout=15,
+                    cwd=str(ROOT), creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+                if result.returncode:
+                    raise RuntimeError('No se pudo ejecutar el verificador MT5')
+                snapshot = json.loads(result.stdout)
+            except Exception as error:
+                snapshot = dict(at=0, verified_demo=False, positions=[], error=str(error))
+            put('connection_check', key, dict(snapshot, checked_at=time.time()))
+            return {'id': key, 'status': 'disconnected' if snapshot.get('error') else 'connected'}
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = list(pool.map(check, listing('account')))
+        return {'results': results}
+
+    @app.delete('/api/copy/accounts/{key}')
+    def delete_account(key: str):
+        return remove_account(required('account', key))
 
     @app.post('/api/copy/accounts')
     def account(req: AccountRequest):

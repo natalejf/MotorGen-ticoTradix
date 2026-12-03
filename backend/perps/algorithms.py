@@ -88,6 +88,24 @@ class MFPAlgorithms:
             result.append(dict(record,legs=[self.records[key] for key in record['children']]) if record.get('children') else record)
         return result
 
+    def remove(self, key):
+        record = self.get(key)
+        if record.get('parent_id'):
+            raise ValueError('Desvincula el portafolio completo, no uno de sus componentes.')
+        keys = [key] + record.get('children', [])
+        if any(self.records[k].get('enabled') or self.records[k].get('position') or
+               self.records[k].get('journal') for k in keys):
+            raise ValueError('Pausa las entradas y cierra/reconcilia las posiciones y órdenes MFP antes de desvincular.')
+        previous = dict(self.records)
+        for k in keys:
+            del self.records[k]
+        try:
+            self.save()
+        except Exception:
+            self.records = previous
+            raise
+        return {'status': 'deleted'}
+
     def portfolio_catalogue(self):
         return [p for p in Portfolio.list_all()]
 

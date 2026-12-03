@@ -100,7 +100,18 @@ def install_routes(app):
         if time.time()-snapshot.get('at',0)>10 or not row.get('execution_allowed') or row.get('provider') not in ('Simulator','Playback'):
             raise HTTPException(409,'Cuenta Simulator/Playback conectada requerida')
         key='nt_'+hashlib.sha256((req.connection+':'+req.account).encode()).hexdigest()[:24]
+        with store.connect() as db:
+            db.execute('DELETE FROM records WHERE kind=? AND id=?', ('hidden_native_account', f'nt:{req.connection}:{req.account}'))
         try:return store.get('account',key)
         except KeyError:pass
         return store.put('account',key,dict(id=key,name='NT8 · '+req.account,platform='NT8',connection=req.connection,
                          account_name=req.account,connection_mode='NT8',server='NinjaTrader',login=0,symbol_map={}))
+
+    @app.delete('/api/copy/native-accounts')
+    def unregister(req: NativeAccount):
+        key='nt_'+hashlib.sha256((req.connection+':'+req.account).encode()).hexdigest()[:24]
+        record=dict(id=key,platform='NT8',connection=req.connection,account_name=req.account)
+        store.remove_account(record)
+        ui_key=f'nt:{req.connection}:{req.account}'
+        store.put('hidden_native_account',ui_key,{'id':ui_key})
+        return {'status':'deleted'}
