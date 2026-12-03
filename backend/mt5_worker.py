@@ -16,7 +16,7 @@ from backend.backtester import Backtester
 from backend.indicators import indicator_engine
 from backend.strategy import Strategy
 from backend.data_manager import SUPPORTED_SYMBOLS
-from backend.ea_bridge import BridgeReadUnavailable
+from backend.ea_bridge import BridgeReadUnavailable, UnsupportedEAMethod
 
 TF_SECONDS = {'15m':900,'30m':1800, '1h':3600, '4h':14400, '1d':86400}
 
@@ -380,7 +380,8 @@ class MT5Worker:
         if runtime.setdefault('evaluations', {}).get(str(index)) != evaluated_bar:
             from backend.execution_contract import TIMING
             store.put('evaluation', f'{deployment["id"]}:{index}', dict(deployment=deployment['id'],
-                name=strategy.name,symbol=symbol,timeframe=strategy.timeframe,signal_timing=TIMING,
+                name=strategy.name,strategy_id=strategy.id,entry_order_type=strategy.entry_order_type,
+                symbol=symbol,timeframe=strategy.timeframe,signal_timing=TIMING,
                 last_closed_bar=evaluated_bar,decision_at=(bars.index[-1]+pd.Timedelta(seconds=TF_SECONDS[strategy.timeframe])).isoformat(),
                 buy=buy,sell=sell,status='SIGNAL' if buy or sell else 'WAITING_SIGNAL',checked_at=time.time()))
             runtime['evaluations'][str(index)] = evaluated_bar
@@ -389,7 +390,7 @@ class MT5Worker:
             raise RuntimeError('ATR no disponible')
         tag = f'{deployment["id"]}:algo:{index}'
         if tag not in self.ready_algorithms:
-            store.log(self.account['id'],deployment['id'],f'ALGORITMO LISTO · {strategy.name} · {symbol}/{strategy.timeframe} · {len(bars)} velas cerradas · salida {strategy.exit_mode}')
+            store.log(self.account['id'],deployment['id'],f'ALGORITMO LISTO · {strategy.name} [{strategy.id}] · {symbol}/{strategy.timeframe} · {len(bars)} velas cerradas · entrada {strategy.entry_order_type} · salida {strategy.exit_mode}')
             self.ready_algorithms.add(tag)
         magic = deployment['magic']+index
         sub = dict(deployment, magic=magic,name=strategy.name)
@@ -492,12 +493,29 @@ class MT5Worker:
         sign = 1 if direction=='BUY' else -1
         key=f'{tag}:{bar}'
         conditions=strategy.buy_conditions if direction=='BUY' else strategy.sell_conditions
-        store.log(self.account['id'],deployment['id'],f'SEÑAL {direction} · {strategy.name} · vela cerrada {bar} · '+
+        store.log(self.account['id'],deployment['id'],f'SEÑAL {direction} {strategy.entry_order_type} · {strategy.name} [{strategy.id}] · vela cerrada {bar} · '+
                   ' Y '.join(c.to_human_string() for c in conditions))
-        result=self.open_position(sub,key,symbol,direction,entry-sign*sl_distance,entry+sign*tp_distance,item['weight'],
-            entry_order_type=strategy.entry_order_type,entry_price=entry,
-            expiration=int(bars.index[-1].timestamp())+2*TF_SECONDS[strategy.timeframe])
+        evaluation=store.get('evaluation',f'{deployment["id"]}:{index}')
+        try:
+            result=self.open_position(sub,key,symbol,direction,entry-sign*sl_distance,entry+sign*tp_distance,item['weight'],
+                entry_order_type=strategy.entry_order_type,entry_price=entry,
+                expiration=int(bars.index[-1].timestamp())+2*TF_SECONDS[strategy.timeframe])
+        except Exception as error:
+            with store.connect() as db:
+                action=db.execute('SELECT state FROM actions WHERE id=?',(key,)).fetchone()
+            evaluation.update(status='ORDER_UNCERTAIN' if action and action['state'] in ('SENDING','UNKNOWN') else 'ENTRY_BLOCKED',reason=str(error))
+            store.put('evaluation',f'{deployment["id"]}:{index}',evaluation)
+            if isinstance(error,UnsupportedEAMethod):
+                current=store.get('deployment',deployment['id'])
+                if current['state']=='ACTIVE':
+                    current['state']='PAUSED';store.put('deployment',current['id'],current)
+            outcome='ORDEN SIN CONFIRMAR' if evaluation['status']=='ORDER_UNCERTAIN' else 'ENTRADA BLOQUEADA'
+            store.log(self.account['id'],deployment['id'],f'{outcome} · {strategy.name} [{strategy.id}] · {error}')
+            raise
         if result:
+            evaluation.update(status='EXECUTED' if strategy.entry_order_type=='MARKET' else 'ORDER_PENDING',
+                              order_id=result.order,volume=result.volume,reason='')
+            store.put('evaluation',f'{deployment["id"]}:{index}',evaluation)
             if strategy.entry_order_type=='MARKET':
                 counts=runtime.setdefault('entry_counts',{})
                 counts[daily_key]=counts.get(daily_key,0)+1
@@ -506,6 +524,12 @@ class MT5Worker:
                 comment='STX'+uuid.uuid5(uuid.NAMESPACE_OID,key).hex[:20]
                 runtime.setdefault('pending_entries',{})[str(result.order)]={'tag':tag,'comment':comment}
             store.put('runtime',deployment['id'],runtime)
+        else:
+            with store.connect() as db:
+                action=db.execute('SELECT state FROM actions WHERE id=?',(key,)).fetchone()
+            evaluation.update(status='ORDER_REJECTED' if action and action['state']=='REJECTED' else 'ENTRY_SKIPPED',
+                              reason='La entrada no se envió. Revisa el estado de la asignación y el registro del bróker.')
+            store.put('evaluation',f'{deployment["id"]}:{index}',evaluation)
 
     def account_copy(self, deployment, runtime, may_open):
         source = store.get('snapshot',deployment['source_id'])

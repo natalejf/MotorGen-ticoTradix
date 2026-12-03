@@ -44,6 +44,9 @@ def test_normal_algorithm_pending_orders_expire_and_do_not_duplicate(direction,e
     state=worker.local_state(d);item={'strategy':s.to_dict(),'weight':1}
     worker.algorithm(d,state,item,0,True)
     assert broker.sent[0]['type']==kind
+    evaluation=store.get('evaluation',d['id']+':0')
+    assert evaluation['status']=='ORDER_PENDING' and evaluation['order_id']==77
+    assert evaluation['entry_order_type']==entry and evaluation['strategy_id']==s.id
     assert broker.sent[0]['type_time']==2 and broker.sent[0]['expiration']>time.time()
     worker.algorithm(d,state,item,0,True)
     assert len(broker.sent)==1
@@ -165,3 +168,20 @@ def test_partial_exit_rejects_unsplittable_minimum_lot_before_opening():
     with pytest.raises(RuntimeError,match='cierre parcial configurado'):
         worker.open_position(d,'deploy1:partial-min','EURUSD','BUY',1.099,1.103)
     assert not broker.sent
+
+def test_missing_institutional_ea_method_blocks_before_send_and_explains_why(monkeypatch):
+    from backend.ea_bridge import UnsupportedEAMethod
+    from backend.position_sizing import PositionSizing
+    broker=Broker();worker=MT5Worker(broker,account());d=deployment()
+    d['position_sizing']=PositionSizing(mode='INSTITUTIONAL').model_dump()
+    store.put('deployment',d['id'],d)
+    def unsupported(*args,**kwargs):raise UnsupportedEAMethod('daily_pnl')
+    monkeypatch.setattr(broker,'daily_pnl',unsupported,raising=False)
+    s=strategy(entry_order_type='LIMIT')
+    with pytest.raises(UnsupportedEAMethod,match='daily_pnl'):
+        worker.algorithm(d,worker.local_state(d),{'strategy':s.to_dict(),'weight':1},0,True)
+    assert not broker.sent
+    assert store.get('deployment',d['id'])['state']=='PAUSED'
+    evaluation=store.get('evaluation',d['id']+':0')
+    assert evaluation['status']=='ENTRY_BLOCKED' and 'v1.04' in evaluation['reason']
+    with store.connect() as db:assert db.execute('SELECT COUNT(*) FROM actions').fetchone()[0]==0

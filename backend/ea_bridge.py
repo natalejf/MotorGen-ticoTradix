@@ -18,6 +18,12 @@ class BridgeReadUnavailable(RuntimeError):
     pass
 
 
+class UnsupportedEAMethod(RuntimeError):
+    def __init__(self, method):
+        self.method=method
+        super().__init__(f'El EA instalado no admite {method}. Actualiza Stratix Connector a v1.04 o posterior y reanuda las entradas.')
+
+
 def authorize(key, token):
     try:
         saved = store.get('ea_key', key)['hash']
@@ -175,7 +181,9 @@ class EABroker:
                 if method!='order_send':
                     with store.connect() as db:db.execute("DELETE FROM records WHERE kind='ea_command' AND id=?",(key,))
                 if isinstance(value,dict) and 'error' in value:
-                    raise RuntimeError(f'EA: {value["error"]}')
+                    if 'no admitido' in str(value['error']).lower() or 'unsupported' in str(value['error']).lower():
+                        raise UnsupportedEAMethod(method)
+                    raise RuntimeError(f'EA [{method}]: {value["error"]}')
                 return value
             time.sleep(.05)
         if method!='order_send':

@@ -198,3 +198,16 @@ def test_saved_test_algorithm_uses_normal_assignment_flow_and_has_own_log(tmp_pa
     report=client.get(f'/api/copy/diagnostics/{d["id"]}').json()
     assert [e['message'] for e in report['events']]==['INICIO 1/20']
     assert report['results']==[]
+
+def test_unsupported_ea_rpc_names_the_missing_method(monkeypatch):
+    from backend.ea_bridge import UnsupportedEAMethod
+    broker=EABroker(account());broker.read_retries=0
+    original_get=store.get
+    def response(kind,key):
+        record=original_get(kind,key)
+        if kind=='ea_command':return dict(record,state='DONE',result={'error':'Metodo no admitido'})
+        return record
+    monkeypatch.setattr(store,'get',response)
+    with pytest.raises(UnsupportedEAMethod,match='daily_pnl') as error:
+        broker.daily_pnl(100000001,time.time())
+    assert error.value.method=='daily_pnl' and 'v1.04' in str(error.value)

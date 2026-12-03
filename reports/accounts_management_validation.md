@@ -46,3 +46,10 @@ Se reprodujeron los mismos dos fallos en una copia aislada del commit base 1655d
 - Revisión de navegador aislada: buscador, carpeta Forex, estado sin resultados, selección explícita y PnL positivo/negativo con cuentas ficticias.
 
 - Se separó /api/perps/algorithms/status del catálogo completo para que Cuentas no vuelva a leer los historiales de la biblioteca cada tres segundos. La carga del catálogo completo se traslada fuera del event loop; hay una prueba específica que lo verifica.
+
+
+## Señal institucional bloqueada por incompatibilidad EA
+
+Se identificó una instalación anterior del EA sin daily_pnl frente a una asignación con presupuesto institucional. La lectura del registro distinguió la aparición de una señal de la ausencia de un envío de orden. La revisión fue de solo lectura: no se reenvió la señal ni se actualizó el EA que estaba ejecutándose en el terminal.
+
+Se añadió una excepción específica con el nombre del método faltante, pausa de entradas por incompatibilidad, estado ENTRY_BLOCKED y distinción ORDER_PENDING/EXECUTED/ORDER_UNCERTAIN. El ID y el tipo de entrada se incluyen en la telemetría para diferenciar algoritmos con nombres iguales. Pasaron 91 pruebas de semántica MT5, transporte EA, sesiones y copia; la prueba de un EA antiguo comprueba que no se genere ningún envío ni registro de acción de broker.

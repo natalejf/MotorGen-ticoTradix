@@ -52,3 +52,14 @@ Las tarjetas distinguen PnL realizado y flotante: ganancias en verde, pérdidas 
 El EA actualizado v1.04 incorpora las consultas de métricas. Para recibir esos datos desde el puente EA hay que reemplazar el EX5 anterior por la nueva compilación; Python no necesita instalar el EA.
 
 El selector de asignación ofrece búsqueda por nombre, ID, símbolo o temporalidad y un navegador de carpetas reales de algoritmos/portafolios. Cuando un filtro oculta la selección anterior se exige elegir otra antes de continuar. Se comparte entre Cuentas y Algoritmos Perps.
+
+
+## Interpretar el registro del algoritmo
+
+- **ALGORITMO LISTO**: datos y reglas cargados; no acredita una señal ni una orden.
+- **SEÑAL BUY/SELL + tipo de entrada**: condiciones cumplidas sobre la vela cerrada. LIMIT/STOP no equivalen a ejecución inmediata a mercado.
+- **ORDEN PENDIENTE**: el broker aceptó una orden LIMIT/STOP; aún necesita activarse por precio.
+- **EJECUTADA**: envío confirmado por el broker.
+- **ENTRADA BLOQUEADA / ORDEN RECHAZADA / ORDEN SIN CONFIRMAR**: el detalle muestra el motivo, sin presentar la señal como ejecución.
+
+El registro y la evaluación incluyen el ID del algoritmo, porque varios algoritmos distintos pueden compartir nombre. Si el EA no soporta un método obligatorio, como daily_pnl para el presupuesto institucional, se pausan las entradas de la asignación y se solicita actualizar el conector. No se reduce ni se elimina la comprobación de riesgo para permitir la operación.
