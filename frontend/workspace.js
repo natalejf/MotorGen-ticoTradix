@@ -5,7 +5,7 @@ function escapeWorkspaceText(value) {
 
 window.explorationConfigError = config => {
   if (!config.symbols?.length) return 'Selecciona al menos un símbolo.';
-  if (!config.timeframes?.length || config.timeframes.some(tf => !['30m','1h','4h','1d'].includes(tf))) return 'Selecciona una temporalidad válida.';
+  if (!config.timeframes?.length || config.timeframes.some(tf => !TIMEFRAMES.includes(tf))) return 'Selecciona una temporalidad válida.';
   const minimum=Number(config.min_indicators_per_strategy??2),maximum=Number(config.max_indicators_per_strategy??5);
   if (!(minimum>=2 && minimum<=maximum && maximum<=5)) return 'Elige un rango de 2 a 5 indicadores.';
   if ((config.enabled_indicators?.length||0)<minimum) return 'Marca suficientes indicadores para el mínimo elegido.';
