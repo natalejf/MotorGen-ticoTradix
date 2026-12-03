@@ -1,0 +1,29 @@
+{
+  "server_available": true,
+  "new_status_diagnostics": true,
+  "criteria": {
+    "min_sharpe": 0.6,
+    "min_dsr": 0.5,
+    "min_trades": 50,
+    "min_profit_factor": 1.2,
+    "min_win_rate": 35,
+    "max_drawdown": 20,
+    "min_net_profit_usd": 0
+  },
+  "published_criteria": {
+    "min_win_rate": 35.0,
+    "min_trades": 50,
+    "max_drawdown": 20.0,
+    "min_net_profit_usd": 0.0,
+    "min_sharpe": 0.6,
+    "min_profit_factor": 1.2,
+    "min_dsr": 0.5
+  },
+  "diagnostic_ui": true,
+  "new_script_version": true,
+  "engine_running": false,
+  "candidates": 0,
+  "assignment_states": {
+    "CLOSING": 2
+  }
+}

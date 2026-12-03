@@ -33,3 +33,6 @@ reports/veracity_2026-12-03/*.csv
 reports/veracity_2026-12-03/progress.json
 reports/veracity_2026-12-03/generation_v2/
 reports/veracity_2026-12-03/generation_final/
+reports/generation_matrix_2026-12-03/after.json
+reports/generation_matrix_2026-12-03/after_final.json
+reports/generation_matrix_2026-12-03/after_part*.json

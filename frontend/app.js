@@ -983,6 +983,12 @@ function updateUIExecutionState(running) {
 }
 
 function renderCounters(data) {
+  const progress=document.getElementById('engine-search-progress');
+  if(progress)progress.textContent=`${data.tested_count||0} evaluados · ${Math.max(0,(data.tested_count||0)-(data.no_trade_count||0))} con operaciones · ${data.candidates_count||0} aprobados.`;
+  const nearest=document.getElementById('engine-nearest-trial'),trial=data.best_tested_candidate;
+  if(nearest){const m=trial?.metrics,c=data.classification||{};nearest.textContent=trial?`Más cercano a los filtros: ${trial.name} · ${trial.symbol}/${trial.timeframe} · Sharpe ${Number(m.sharpe_ratio).toFixed(2)} (mín. ${c.min_sharpe??0.6}) · PF ${Number(m.profit_factor).toFixed(2)} (mín. ${c.min_profit_factor??1.2}) · DSR ${Number(m.dsr).toFixed(3)} (mín. ${c.min_dsr??0.5}) · ${m.total_trades} operaciones. ${trial.failed_filters.length?'Incumple: '+trial.failed_filters.join(', '):'Cumple clasificación; esto no implica robustez validada.'}`:'';}
+  const rejections=document.getElementById('engine-filter-rejections');
+  if(rejections)rejections.replaceChildren(...Object.entries(data.rejection_counts||{}).sort((a,b)=>b[1]-a[1]).map(([name,count])=>{const li=document.createElement('li');li.textContent=`${name}: ${count} rechazos`;return li;}));
   document.getElementById('kpi-generation').textContent = `Gen ${data.current_generation || 0}`;
   document.getElementById('kpi-tested').textContent = (data.tested_count || 0).toLocaleString();
   document.getElementById('kpi-discarded').textContent = (data.discarded_count || 0).toLocaleString();

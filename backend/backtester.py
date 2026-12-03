@@ -36,7 +36,8 @@ class BacktestResult:
         equity_curve: List[Dict[str, Any]],
         trades: List[Dict[str, Any]],
         drawdown_curve: List[Dict[str, Any]],
-        audit: Optional[Dict[str, Any]] = None
+        audit: Optional[Dict[str, Any]] = None,
+        daily_returns=None,
     ):
         self.strategy_id = strategy_id
         self.metrics = metrics
@@ -44,6 +45,7 @@ class BacktestResult:
         self.trades = trades
         self.drawdown_curve = drawdown_curve
         self.audit = audit or {}
+        self.daily_returns = np.asarray(daily_returns if daily_returns is not None else [],dtype=float)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -52,7 +54,8 @@ class BacktestResult:
             "equity_curve": self.equity_curve,
             "trades": self.trades,
             "drawdown_curve": self.drawdown_curve,
-            "audit": self.audit
+            "audit": self.audit,
+            "daily_returns": self.daily_returns.tolist(),
         }
 
 
@@ -630,6 +633,12 @@ class Backtester:
         # --------------------------------------------------------
         # 4. Compute Comprehensive Performance Metrics (vectorized)
         # --------------------------------------------------------
+        equity_days=day_ids[eq_idx]
+        daily_last=np.r_[np.flatnonzero(equity_days[:-1]!=equity_days[1:]),len(eq_vals)-1]
+        daily_equity=eq_vals[daily_last]
+        previous=np.r_[capital,daily_equity[:-1]]
+        valid=previous>0
+        daily_returns=(daily_equity[valid]-previous[valid])/previous[valid]
         if total_trades > 0:
             pnls = tr_pnl
             wins = pnls[pnls > 0]
@@ -645,13 +654,6 @@ class Backtester:
             total_return_usd = balance - capital
             total_return_pct = (total_return_usd / capital) * 100.0
             cagr = ((balance / capital) ** (1.0 / max(years, 0.1)) - 1.0) * 100.0 if balance > 0 else -100.0
-
-            equity_days=day_ids[eq_idx]
-            daily_last=np.r_[np.flatnonzero(equity_days[:-1]!=equity_days[1:]),len(eq_vals)-1]
-            daily_equity=eq_vals[daily_last]
-            previous=np.r_[capital,daily_equity[:-1]]
-            valid=previous>0
-            daily_returns=(daily_equity[valid]-previous[valid])/previous[valid]
 
             if len(daily_returns) > 5:
                 ret_std = float(np.std(daily_returns, ddof=1))
@@ -734,6 +736,7 @@ class Backtester:
                 source_files=dataset.get('timeframes',{}),timezone=str(frame.index.tz) if frame.index.tz is not None else 'unspecified')
         audit=dict(version=2,scope='main_backtest',timing='bar_close_next_open',data=scope(df),higher_timeframe_data=scope(htf_df),
             metrics_method='daily_close_equity_252',execution_model_version=2,
+            statistical_returns_basis='daily_equity_returns',statistical_returns_count=len(daily_returns),
             drawdown_basis='bar_close_mark_to_market',execution_fidelity='ohlc_approximation',
             ohlc_dynamic_stops='update_at_open_from_completed_bars',
             chart_sampling='per_bucket_equity_extrema',full_equity_observations=len(eq_vals),chart_observations=len(equity_curve),
@@ -753,7 +756,7 @@ class Backtester:
             metrics=metrics,
             equity_curve=equity_curve,
             trades=trades,
-            drawdown_curve=drawdown_curve,audit=audit
+            drawdown_curve=drawdown_curve,audit=audit,daily_returns=daily_returns,
         )
 
 

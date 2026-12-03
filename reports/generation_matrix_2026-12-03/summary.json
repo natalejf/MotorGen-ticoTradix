@@ -1,0 +1,51 @@
+{
+  "before": {
+    "cells": 170,
+    "tested": 2380,
+    "trading": 1733,
+    "positive": 325,
+    "passed": 0,
+    "passed_without_dsr": 2,
+    "errors": 0,
+    "failures": {
+      "Win rate": 1510,
+      "Drawdown": 641,
+      "Beneficio": 1406,
+      "Sharpe": 2375,
+      "Profit factor": 2187,
+      "DSR": 2375,
+      "Operaciones": 1225
+    }
+  },
+  "after": {
+    "cells": 170,
+    "tested": 2380,
+    "trading": 2023,
+    "positive": 315,
+    "passed": 2,
+    "passed_without_dsr": 3,
+    "errors": 0,
+    "failures": {
+      "Win rate": 1331,
+      "Drawdown": 884,
+      "Beneficio": 1707,
+      "Sharpe": 2375,
+      "Profit factor": 2216,
+      "DSR": 2319,
+      "Operaciones": 824
+    }
+  },
+  "criteria": {
+    "min_win_rate": 35,
+    "min_trades": 50,
+    "max_drawdown": 20,
+    "min_net_profit_usd": 0,
+    "min_sharpe": 0.6,
+    "min_profit_factor": 1.2,
+    "min_dsr": 0.5
+  },
+  "sample_description": "Two control strategies plus twelve generated strategies per cell, using native local OHLCV.",
+  "statistical_source": "https://davidhbailey.com/dhbpapers/deflated-sharpe.pdf",
+  "robustness_validated": false,
+  "broker_execution_verified": false
+}

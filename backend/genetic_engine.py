@@ -350,6 +350,7 @@ def _worker_eval(payload: Tuple[Dict[str, Any], float]) -> Dict[str, Any]:
         "trades": res.trades,
         "drawdown_curve": res.drawdown_curve,
         "audit": res.audit,
+        "daily_returns": res.daily_returns.tolist(),
     }
 
 
@@ -382,6 +383,7 @@ class GeneticEngine:
 
         self.candidates_passed: List[Dict[str, Any]] = []
         self.best_candidate: Optional[Dict[str, Any]] = None
+        self.best_tested_candidate = None
         self.log_messages: List[str] = []
 
         # 3D Neural Explorer Tree (Nodes and Axons)
@@ -414,6 +416,7 @@ class GeneticEngine:
             self.current_generation = 0
             self.candidates_passed = []
             self.best_candidate = None
+            self.best_tested_candidate = None
             self.log_messages = []
             self.neural_nodes = []
             self.neural_edges = []
@@ -651,6 +654,8 @@ class GeneticEngine:
     def conditions_from_instances(self,pool,is_buy,rng,previous=()):
         existing={self._instance_key(c):c for c in previous}
         result=[]
+        averages={'EMA','SMA','DEMA','TEMA','HMA','WMA','KAMA'}
+        allowed=None if self.enabled_operators is None else set(self.enabled_operators)
         for instance in pool:
             key=self._instance_key(instance)
             condition=copy.deepcopy(existing[key]) if key in existing else self.create_random_condition([instance.indicator],is_buy,rng)
@@ -663,7 +668,33 @@ class GeneticEngine:
                 partners=[c for c in pool if c.indicator==condition.target_indicator and self._instance_key(c)!=key]
                 if partners:condition.target_params=copy.deepcopy(rng.choice(partners).params)
                 else:condition.target_indicator='PRICE';condition.target_params={}
+            # Repeated moving averages describe a consistent fast/slow order;
+            # randomly opposing edges can otherwise require A>B and B>A.
+            if (condition.indicator in averages and condition.target_indicator in averages
+                    and condition.target_type=='indicator'):
+                fast=int(condition.params.get('period',14))<int(condition.target_params.get('period',14))
+                greater=fast==is_buy
+                if condition.operator in ('CROSS_ABOVE','CROSS_BELOW'):
+                    desired='CROSS_ABOVE' if greater else 'CROSS_BELOW'
+                    if allowed is None or desired in allowed:condition.operator=desired
+                elif condition.operator in ('GREATER_THAN','LESS_THAN'):
+                    desired='GREATER_THAN' if greater else 'LESS_THAN'
+                    if allowed is None or desired in allowed:condition.operator=desired
             result.append(condition)
+        # One event triggers the setup; the remaining indicators are states.
+        # Requiring 2–5 unrelated crossings on the exact same candle makes most
+        # combinations inert. This changes generated rules, never saved rules.
+        events=[c for c in result if c.operator in ('CROSS_ABOVE','CROSS_BELOW','CROSS_BOTH')]
+        for condition in events[1:]:
+            desired={'CROSS_ABOVE':'GREATER_THAN','CROSS_BELOW':'LESS_THAN',
+                     'CROSS_BOTH':'GREATER_THAN' if is_buy else 'LESS_THAN'}[condition.operator]
+            if allowed is None or desired in allowed:condition.operator=desired
+        for condition in result:
+            if (condition.indicator in averages and condition.target_indicator in averages
+                    and condition.target_type=='indicator' and condition.operator in ('GREATER_THAN','LESS_THAN')):
+                fast=int(condition.params.get('period',14))<int(condition.target_params.get('period',14))
+                desired='GREATER_THAN' if fast==is_buy else 'LESS_THAN'
+                if allowed is None or desired in allowed:condition.operator=desired
         return result
 
     def repair_indicator_instances(self,strategy,enabled,minimum,maximum,rng=None):
@@ -1158,7 +1189,7 @@ class GeneticEngine:
                         metrics=r["metrics"],
                         equity_curve=r["equity_curve"],
                         trades=r["trades"],
-                        drawdown_curve=r["drawdown_curve"],audit=r.get("audit",{})
+                        drawdown_curve=r["drawdown_curve"],audit=r.get("audit",{}),daily_returns=r.get('daily_returns',[]),
                     ))
                 return results
             except Exception as e:
@@ -1359,6 +1390,16 @@ class GeneticEngine:
         for p_id in individual.parent_ids:
             self.neural_edges.append({"source": p_id, "target": individual.id})
 
+    def _remember_tested(self, strategy, metrics, passed):
+        fields=('total_trades','total_return_usd','sharpe_ratio','profit_factor','win_rate_pct','max_drawdown_pct','dsr')
+        trial=dict(id=strategy.id,name=strategy.name,symbol=strategy.symbol,timeframe=strategy.timeframe,
+            metrics={k:metrics.get(k,0) for k in fields},failed_filters=list(metrics.get('filter_failures',[])),classification_passed=bool(passed))
+        def rank(value):
+            return (-len(value['failed_filters']),value['metrics']['sharpe_ratio'],value['metrics']['total_return_usd'])
+        with self.lock:
+            if self.best_tested_candidate is None or rank(trial)>rank(self.best_tested_candidate):
+                self.best_tested_candidate=trial
+
     def _classify(
         self,
         m: Dict[str, Any],
@@ -1380,9 +1421,13 @@ class GeneticEngine:
             observed_sharpe=m["sharpe_ratio"],
             num_trials=max(len(all_tested_sharpes), 2),
             sharpe_variance=sharpe_var,
-            returns=pnl_arr
+            returns=pnl_arr,
+            periods_per_year=252,
         )
         m["dsr"] = dsr_val
+        m['dsr_basis']='daily_equity_returns'
+        m['dsr_observations']=len(pnl_arr)
+        m['dsr_trials']=max(len(all_tested_sharpes),2)
 
         prop_firm_filter = bool(cfg.get("prop_firm_filter", False))
         passes_prop_firm = True
@@ -1713,7 +1758,7 @@ class GeneticEngine:
                         break
                     m = res.metrics
                     all_tested_sharpes.append(m["sharpe_ratio"])
-                    pnl_arr = np.array([t["pnl_usd"] for t in res.trades]) if res.trades else np.array([])
+                    pnl_arr = res.daily_returns
                     passes, _dsr = self._classify(m, cls_cfg, all_tested_sharpes, pnl_arr)
                     if m['total_trades']==0:self.no_trade_count+=1
                     for reason in m.get('filter_failures',[]):
@@ -1770,6 +1815,7 @@ class GeneticEngine:
                         complexity_penalty=complexity_penalty,
                     )
                     self.tested_count += 1
+                    self._remember_tested(individual,m,passes)
                     if search_mode == 'genetic':
                         fraction = (ind_idx + 1) / max(pop_size_local, 1)
                         self.progress_pct = round(100.0 * (fraction if infinite_mode else
@@ -1983,6 +2029,9 @@ class GeneticEngine:
                 "avg_sharpe": round(avg_sharpe, 2),
                 "avg_win_rate": round(avg_win_rate, 1),
                 "best_candidate": self.best_candidate,
+                "best_tested_candidate": copy.deepcopy(self.best_tested_candidate),
+                "classification": {k:getattr(self,'last_config',{}).get(k,v) for k,v in
+                    dict(min_sharpe=.6,min_dsr=.5,min_trades=50,min_profit_factor=1.2,min_win_rate=35,max_drawdown=20,min_net_profit_usd=0).items()},
                 "log_messages": self.log_messages[-10:],
                 "neural_nodes_count": len(self.neural_nodes),
                 "numba_enabled": bool(NUMBA_AVAILABLE),

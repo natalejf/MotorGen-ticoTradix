@@ -841,7 +841,8 @@ def get_config_defaults():
         "wf_depths": ["fast", "standard", "deep"],
         "mv_presets": ["balanced", "conservative", "aggressive"],
         "macro_available": False,
-        "classification_defaults": {"min_trades": 30,"min_profit_factor": 1.2,"min_sharpe": 0.8, "max_drawdown": 20.0, "min_win_rate": 40.0, "min_dsr": 0.3},
+        "classification_defaults": {k:v for k,v in ExplorationConfigRequest().model_dump().items() if k in
+            ('min_trades','min_profit_factor','min_sharpe','max_drawdown','min_win_rate','min_dsr','min_net_profit_usd')},
         "optimization_objectives": [
             {"id": "tn_score", "name": "Score balanceado (default TN Score)"},
             {"id": "sharpe", "name": "Mayor Sharpe Ratio"},

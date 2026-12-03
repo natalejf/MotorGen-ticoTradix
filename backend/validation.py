@@ -28,21 +28,28 @@ class ValidationSuite:
         num_trials: int,
         sharpe_variance: float,
         returns: np.ndarray,
-        benchmark_sharpe: float = 0.0
+        benchmark_sharpe: float = 0.0,
+        periods_per_year: float = 1.0,
     ) -> float:
         """
         Calculates the Deflated Sharpe Ratio (DSR) discounting selection bias under multiple testing.
         Reference: Bailey, D. H., & López de Prado, M. (2014).
         The Deflated Sharpe Ratio: Correcting for Selection Bias, Backtest Overfitting and Non-Normality.
         """
-        if num_trials <= 1:
-            num_trials = 2
-        if sharpe_variance <= 1e-6:
-            sharpe_variance = 0.25 # Reasonable baseline variance of candidate Sharpes
-
+        # SR, its cross-trial variance and return observations must share a
+        # frequency. Engine inputs are annualized SR and daily equity returns.
+        if periods_per_year <= 0 or not math.isfinite(periods_per_year):
+            raise ValueError('periods_per_year must be positive and finite')
+        returns=np.asarray(returns,dtype=float)
         n = len(returns)
-        if n < 10 or observed_sharpe <= 0:
+        if n < 10 or observed_sharpe <= 0 or not np.isfinite(returns).all() or not math.isfinite(observed_sharpe):
             return 0.0
+        scale=math.sqrt(periods_per_year)
+        observed_sharpe=observed_sharpe/scale
+        benchmark_sharpe=benchmark_sharpe/scale
+        variance=max(0.,float(sharpe_variance))/periods_per_year
+        if not math.isfinite(variance):return 0.0
+        if variance<=1e-15:variance=1./max(n-1,1)
 
         # Calculate Skewness and Kurtosis of returns
         skew = float(stats.skew(returns))
@@ -54,10 +61,12 @@ class ValidationSuite:
 
         # Expected maximum Sharpe under null hypothesis of zero skill (Euler-Mascheroni constant ~ 0.5772)
         euler_mascheroni = 0.5772156649
-        sqrt_2_ln_n = np.sqrt(2.0 * np.log(num_trials))
-        expected_max_sharpe = float(
-            (sqrt_2_ln_n + (euler_mascheroni / sqrt_2_ln_n)) * np.sqrt(sharpe_variance)
-        )
+        trials=max(1,int(num_trials))
+        expected_max_sharpe=benchmark_sharpe
+        if trials>1:
+            expected_max_sharpe += float(np.sqrt(variance)*(
+                (1-euler_mascheroni)*stats.norm.ppf(1-1/trials)+
+                euler_mascheroni*stats.norm.ppf(1-1/(trials*math.e))))
 
         # Standard error of the observed Sharpe ratio under non-normality
         # Var[SR] = (1 - skew*SR + ((kurt - 1)/4)*SR^2) / (n - 1)
