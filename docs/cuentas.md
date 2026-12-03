@@ -63,3 +63,10 @@ El selector de asignación ofrece búsqueda por nombre, ID, símbolo o temporali
 - **ENTRADA BLOQUEADA / ORDEN RECHAZADA / ORDEN SIN CONFIRMAR**: el detalle muestra el motivo, sin presentar la señal como ejecución.
 
 El registro y la evaluación incluyen el ID del algoritmo, porque varios algoritmos distintos pueden compartir nombre. Si el EA no soporta un método obligatorio, como daily_pnl para el presupuesto institucional, se pausan las entradas de la asignación y se solicita actualizar el conector. No se reduce ni se elimina la comprobación de riesgo para permitir la operación.
+
+
+## Exclusividad del conector durante portafolios largos
+
+El conector renueva su exclusividad cada cinco segundos en un heartbeat independiente del cálculo de algoritmos. Un ciclo con muchos algoritmos no debe provocar el vencimiento del plazo de treinta segundos ni el lanzamiento de otro proceso. La renovación solo permite mantener al propietario actual; un proceso que pierde la exclusividad queda bloqueado para enviar órdenes y no la recupera por su cuenta.
+
+La consulta autenticada del EA se registra por separado de la foto completa de la cuenta. Si el EA sigue comunicándose y existe una verificación reciente válida, una foto con más de quince segundos se presenta como **Sincronizando**, conservando su hora real. Las verificaciones del broker y las cotizaciones antes de cada orden siguen siendo obligatorias.

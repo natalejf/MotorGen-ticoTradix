@@ -53,3 +53,12 @@ Se reprodujeron los mismos dos fallos en una copia aislada del commit base 1655d
 Se identificó una instalación anterior del EA sin daily_pnl frente a una asignación con presupuesto institucional. La lectura del registro distinguió la aparición de una señal de la ausencia de un envío de orden. La revisión fue de solo lectura: no se reenvió la señal ni se actualizó el EA que estaba ejecutándose en el terminal.
 
 Se añadió una excepción específica con el nombre del método faltante, pausa de entradas por incompatibilidad, estado ENTRY_BLOCKED y distinción ORDER_PENDING/EXECUTED/ORDER_UNCERTAIN. El ID y el tipo de entrada se incluyen en la telemetría para diferenciar algoritmos con nombres iguales. Pasaron 91 pruebas de semántica MT5, transporte EA, sesiones y copia; la prueba de un EA antiguo comprueba que no se genere ningún envío ni registro de acción de broker.
+
+
+## Relanzamientos periódicos del conector
+
+Se detectó que la exclusividad de treinta segundos se renovaba en el hilo que evaluaba el portafolio. Un ciclo largo podía agotar ese plazo y hacer que el poll del EA lanzara otro proceso. Se implementó un heartbeat independiente y renovación restringida al propietario existente; la pérdida de propietario impide enviar nuevas órdenes desde el proceso anterior.
+
+Pasaron 95 pruebas de exclusividad, semántica MT5, sesiones, transporte EA y copia. Las pruebas comprueban un ciclo más largo que el TTL inicial, la ausencia de nuevos lanzamientos durante ese ciclo y el bloqueo irreversible del propietario anterior tras perder la exclusividad. Se añadió telemetría autenticada del EA separada del snapshot para distinguir conexión de procesamiento.
+
+La comprobación de la cuenta del usuario fue de lectura: identidad demo hedging, conexión al broker, permisos de trading, lectura daily_pnl y cotizaciones. No se abrieron operaciones ni se modificaron los límites de spread o riesgo.

@@ -6,6 +6,7 @@ import argparse
 import math
 import time
 import uuid
+import threading
 from datetime import datetime, timezone
 from decimal import Decimal, ROUND_DOWN
 
@@ -23,6 +24,32 @@ TF_SECONDS = {'15m':900,'30m':1800, '1h':3600, '4h':14400, '1d':86400}
 
 class LeaseLost(RuntimeError):
     pass
+
+
+class WorkerLeaseHeartbeat:
+    def __init__(self, account_id, owner, lost, interval=5, seconds=30):
+        self.account_id,self.owner,self.lost=account_id,owner,lost
+        self.interval,self.seconds=interval,seconds
+        self.stopped=threading.Event()
+        self.thread=None
+
+    def renew(self):
+        try:owned=store.renew_lease(self.account_id,self.owner,self.seconds)
+        except Exception:owned=False
+        if not owned:self.lost.set()
+        return owned
+
+    def start(self):
+        if not self.renew():raise LeaseLost('El conector ya no tiene la exclusividad de esta cuenta')
+        def run():
+            while not self.stopped.wait(self.interval):
+                if not self.renew():return
+        self.thread=threading.Thread(target=run,daemon=True,name='mt5-lease-heartbeat')
+        self.thread.start()
+
+    def stop(self):
+        self.stopped.set()
+        if self.thread:self.thread.join(timeout=2)
 
 
 class MarketDataUnavailable(RuntimeError):
@@ -43,8 +70,18 @@ class MT5Worker:
     def __init__(self, mt5, account):
         self.mt5, self.account = mt5, account
         self.owner = uuid.uuid4().hex
+        self.lease_lost=threading.Event()
         self.signals = Backtester()
         self.ready_algorithms=set()
+
+    def ensure_ownership(self):
+        if self.lease_lost.is_set():raise LeaseLost('Este conector perdió su exclusividad; no puede enviar órdenes')
+        if getattr(self,'ownership_established',False):owned=store.renew_lease(self.account['id'],self.owner)
+        else:owned=store.lease(self.account['id'],self.owner)
+        if not owned:
+            self.lease_lost.set()
+            raise LeaseLost('El worker perdió la exclusividad de la cuenta')
+        self.ownership_established=True
 
     def verify(self):
         info = self.mt5.account_info()
@@ -97,8 +134,7 @@ class MT5Worker:
             return {'bars':{}, 'positions':{}, 'baseline_master':None}
 
     def send(self, deployment, key, request):
-        if not store.lease(self.account['id'],self.owner):
-            raise LeaseLost('El worker perdió la exclusividad de la cuenta')
+        self.ensure_ownership()
         account_info,terminal=self.verify()  # Recheck identity before every broker mutation.
         pending_action = getattr(self.mt5, 'TRADE_ACTION_PENDING', 5)
         opening = (request.get('action') in (self.mt5.TRADE_ACTION_DEAL, pending_action)
@@ -127,7 +163,7 @@ class MT5Worker:
             if store.claim_action(key,request):store.finish_action(key,'REJECTED',{'message':message})
             store.log(self.account['id'], deployment['id'], message)
             return None
-        if not store.lease(self.account['id'],self.owner):raise LeaseLost('El worker perdió la exclusividad antes de enviar')
+        self.ensure_ownership()
         if opening and store.get('deployment',deployment['id'])['state']!='ACTIVE':return None
         if not store.claim_action(key, request):return None
         try:
@@ -633,8 +669,7 @@ class MT5Worker:
         if not deployment.get('copy_source_symbol'):store.put('runtime',deployment['id'],runtime)
 
     def cycle(self):
-        if not store.lease(self.account['id'],self.owner):
-            raise LeaseLost('Ya existe otro conector para esta cuenta')
+        self.ensure_ownership()
         account, _ = self.verify()
         positions = self.positions()
         pending_orders=list(self.mt5.orders_get() or [])
@@ -724,32 +759,38 @@ def main():
     worker=MT5Worker(mt5,account)
     if not store.lease(account['id'],worker.owner):
         raise SystemExit('Ya existe un worker para esta cuenta')
-    while True:
-        try:
-            if store.get('worker_control',account['id']).get('stop'):
+    worker.ownership_established=True
+    heartbeat=WorkerLeaseHeartbeat(account['id'],worker.owner,worker.lease_lost)
+    heartbeat.start()
+    try:
+        while not worker.lease_lost.is_set():
+            try:
+                if store.get('worker_control',account['id']).get('stop'):
+                    break
+            except KeyError:
+                pass
+            try:
+                worker.ensure_ownership()
+                if not mt5.initialize(account['terminal_path'],timeout=10000):
+                    raise RuntimeError(f'No se pudo inicializar MT5: {mt5.last_error()}')
+                worker.cycle()
+            except KeyboardInterrupt:
                 break
-        except KeyError:
-            pass
-        try:
-            if not store.lease(account['id'],worker.owner):
+            except LeaseLost:
                 break
-            if not mt5.initialize(account['terminal_path'],timeout=10000):
-                raise RuntimeError(f'No se pudo inicializar MT5: {mt5.last_error()}')
-            worker.cycle()
-        except KeyboardInterrupt:
-            break
-        except LeaseLost:
-            break
-        except Exception as error:
-            store.log(account['id'],'',str(error))
-            store.put('snapshot',account['id'],dict(at=0,verified_demo=False,error=str(error),positions=[]))
-            mt5.shutdown()
-        time.sleep(2)
-    mt5.shutdown()
-    with store.connect() as db:
-        owned=db.execute('DELETE FROM leases WHERE account=? AND owner=?',(account['id'],worker.owner)).rowcount
-    if owned:
-        store.put('snapshot',account['id'],dict(at=0,verified_demo=False,error='Conector detenido',positions=[]))
+            except Exception as error:
+                store.log(account['id'],'',str(error))
+                store.put('snapshot',account['id'],dict(at=0,verified_demo=False,error=str(error),positions=[]))
+                mt5.shutdown()
+            time.sleep(2)
+    finally:
+        heartbeat.stop()
+        mt5.shutdown()
+        with store.connect() as db:
+            owned=db.execute('DELETE FROM leases WHERE account=? AND owner=?',(account['id'],worker.owner)).rowcount
+        if owned:
+            store.put('snapshot',account['id'],dict(at=0,verified_demo=False,error='Conector detenido',positions=[]))
+
 
 
 if __name__=='__main__':

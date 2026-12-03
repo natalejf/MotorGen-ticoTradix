@@ -105,6 +105,13 @@ def lease(account, owner, seconds=30):
     return True
 
 
+def renew_lease(account, owner, seconds=30):
+    """Renew only the existing owner; a former worker cannot reclaim ownership."""
+    with connect() as db:
+        return db.execute('UPDATE leases SET expires=? WHERE account=? AND owner=?',
+                          (time.time()+seconds,account,owner)).rowcount==1
+
+
 def claim_action(key, request):
     """Never resend an action after an ambiguous result or process interruption."""
     with connect() as db:
@@ -353,7 +360,16 @@ def install_copy_routes(app):
                     raise KeyError(account['id'])
                 snapshot = max(candidates, key=lambda s: max(s.get('at', 0), s.get('checked_at', 0)))
                 account['snapshot'] = snapshot
-                account['connected'] = 0 <= time.time()-snapshot.get('at', 0) < 15 and not snapshot.get('error')
+                age=time.time()-snapshot.get('at',0)
+                account['connected'] = 0 <= age < 15 and not snapshot.get('error')
+                account['synchronizing']=False
+                if account.get('connection_mode')=='EA':
+                    try:transport_age=time.time()-get('ea_transport',account['id']).get('at',0)
+                    except KeyError:transport_age=float('inf')
+                    account['transport_connected']=0<=transport_age<5
+                    if account['transport_connected'] and snapshot.get('verified_demo') and not snapshot.get('error') and 15<=age<90:
+                        account['connected']=True
+                        account['synchronizing']=True
             except KeyError:
                 account['connected'] = False
         with connect() as db:

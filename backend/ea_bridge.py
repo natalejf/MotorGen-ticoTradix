@@ -78,6 +78,9 @@ def install_routes(app):
     @app.get('/api/copy/ea/{key}/poll', response_class=PlainTextResponse)
     def poll(key: str, x_stratix_key: str = Header(default=''), log_events: bool=False, after_event_seq: int=-1):
         authorize(key,x_stratix_key)
+        try:last_poll=store.get('ea_transport',key).get('at',0)
+        except KeyError:last_poll=0
+        if time.time()-last_poll>=2:store.put('ea_transport',key,{'at':time.time()})
         ensure_ea_worker(key)
         with store.connect() as db:
             rows=db.execute("SELECT r.body FROM ea_queue q JOIN records r ON r.kind='ea_command' AND r.id=q.id WHERE q.account=? AND q.state='QUEUED' ORDER BY q.created LIMIT 16",(key,)).fetchall()
