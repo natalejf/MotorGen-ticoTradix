@@ -16,7 +16,7 @@ Las tarjetas muestran una sola acción, **Ver cuenta**. El menú de tres puntos 
 
 En MT5/NT8, **Desvincular** pide confirmar el cierre de las posiciones y la cancelación de órdenes de esa asignación. La estrategia desaparece inmediatamente de la tarjeta. Su seguimiento se conserva en **Cierres pendientes**, separado de las asignaciones visibles. Mientras el estado interno sea CLOSING, no se libera la cuenta ni se permite reactivar esa asignación. Si el conector está desconectado, el cierre espera su reconexión. Las estrategias guardadas permanecen en la biblioteca.
 
-En MFP, pausa primero las entradas. Desvincular requiere que todas las patas estén sin posiciones ni órdenes pendientes de reconciliar. Las posiciones existentes se cierran en MFP y se reconcilian desde **Ver ejecución**. Este flujo no añade un cierre automático nuevo a MFP.
+En MFP, desvincular retira la asignación inmediatamente y desactiva sus entradas. Se conserva internamente el seguimiento de las posiciones y órdenes existentes; no se borran sus referencias ni se añaden órdenes nuevas al quitar el vínculo.
 
 ## Revisar conexión
 
@@ -28,7 +28,8 @@ Los resultados puntuales de conexión se guardan separados de los snapshots del 
 
 Los filtros **Conectadas / Sin conexión** son independientes de **Activas / Inactivas**, que describen el estado de ejecución. Una cuenta conectada puede no tener entradas activadas.
 
-**Eliminar cuenta** quita el vínculo local, no la cuenta del broker. MT5 requiere detener el conector y confirmar la detención de sus asignaciones. NinjaTrader conserva el AddOn y las otras cuentas; la cuenta quitada permanece oculta hasta volver a añadirla, y se bloquea la eliminación si está reservada por Futuros. MFP exige desvincular primero sus algoritmos y detener/reconciliar el copiador si utiliza esa conexión.
+**Eliminar cuenta** quita el vínculo de la vista inmediatamente, sin exigir una confirmación previa del cierre del broker. No elimina la cuenta del broker ni las estrategias de la biblioteca. La cuenta se archiva internamente para conservar referencias de operaciones y recuperación. Las asignaciones MT5 pendientes se retiran y siguen el cierre; las copias que usaban esa cuenta como master se pausan. En MFP se archivan las asignaciones y se desactivan las entradas del copiador que utilizaba esa conexión. Las órdenes y posiciones pendientes no se declaran cerradas por el simple hecho de ocultar el vínculo.
+
 
 ## Referencias de comportamiento
 
@@ -42,3 +43,12 @@ Se contrastó el flujo público de alta y conectores con [Cuentas de TradingNote
 Desde **Conexión y ajustes** puedes generar una nueva ConnectionKey si quitaste el EA o perdiste la clave anterior. La clave antigua se almacena únicamente como huella y no puede recuperarse. El asistente pausa las entradas y espera a que termine el conector anterior antes de renovar la clave. La URL entregada corresponde a la dirección real de la aplicación.
 
 También puedes elegir **Python local**, indicar la ruta de terminal64.exe y pulsar **Guardar y conectar Python**. Esto conserva el ID de la cuenta, login, servidor, magic numbers, estrategias y cierres pendientes; el ejecutor vuelve a comprobar la identidad del terminal. No se reanudan entradas pausadas. Cancelar el asistente mientras espera impide que continúe con la configuración, aunque el conector anterior ya haya recibido la petición de detenerse.
+
+
+## Resultados de cuenta y búsqueda
+
+Las tarjetas distinguen PnL realizado y flotante: ganancias en verde, pérdidas en rojo y cero en color neutro. El historial MT5 excluye depósitos/retiros y suma profit, comisión, swap y fees de ejecuciones. Python también calcula win rate y profit factor de posiciones cerradas cuando dispone del historial. NinjaTrader presenta el PnL de sesión informado por el AddOn. Si un proveedor no entrega un dato, se muestra pendiente; no se deduce el profit a partir de depósitos o del balance.
+
+El EA actualizado v1.04 incorpora las consultas de métricas. Para recibir esos datos desde el puente EA hay que reemplazar el EX5 anterior por la nueva compilación; Python no necesita instalar el EA.
+
+El selector de asignación ofrece búsqueda por nombre, ID, símbolo o temporalidad y un navegador de carpetas reales de algoritmos/portafolios. Cuando un filtro oculta la selección anterior se exige elegir otra antes de continuar. Se comparte entre Cuentas y Algoritmos Perps.

@@ -1,5 +1,5 @@
 #property strict
-#property version "1.03"
+#property version "1.04"
 #property description "Stratix local connector - DEMO HEDGING only"
 input string StratixURL="http://127.0.0.1:8000";
 input string AccountID="";
@@ -9,6 +9,7 @@ input string ExpectedServer="";
 string fields[];
 long lastEventSeq=-1;
 int previousHttpStatus=0;
+int lastHttpError=0;
 datetime lastConnectionWarning=0;
 bool identityWarning=false,brokerWarning=false;
 
@@ -35,9 +36,11 @@ int Http(string method,string path,string body,string &response) {
    char data[],result[]; string headers;
    StringToCharArray(body,data,0,WHOLE_ARRAY,CP_UTF8);
    if(ArraySize(data)>0) ArrayResize(data,ArraySize(data)-1);
+   ResetLastError();
    int status=WebRequest(method,StratixURL+"/api/copy/ea/"+AccountID+path,
-      "Content-Type: application/json\r\nX-Stratix-Key: "+ConnectionKey+"\r\n",2000,data,result,headers);
-   response=CharArrayToString(result,0,WHOLE_ARRAY,CP_UTF8);
+      "Content-Type: application/json\r\nX-Stratix-Key: "+ConnectionKey+"\r\n",method=="GET"?3000:5000,data,result,headers);
+   lastHttpError=GetLastError();
+   response=ArraySize(result)>0?CharArrayToString(result,0,ArraySize(result),CP_UTF8):"";
    return status;
 }
 string Positions() {
@@ -69,9 +72,36 @@ string Orders() {
 string Execute(string method) {
    if(!Identity()) return "{\"error\":\"Solo DEMO HEDGING y login/servidor vinculados\"}";
    string symbol=Arg("symbol");
+   if(method=="account_metrics") {
+      if(!HistorySelect(0,TimeCurrent())) return "null";
+      double net=0;long first=0;
+      ulong ids[];double values[];bool exits[];
+      for(int i=0;i<HistoryDealsTotal();i++) {
+         ulong deal=HistoryDealGetTicket(i);long type=HistoryDealGetInteger(deal,DEAL_TYPE);
+         if(type!=DEAL_TYPE_BUY && type!=DEAL_TYPE_SELL) continue;
+         double value=HistoryDealGetDouble(deal,DEAL_PROFIT)+HistoryDealGetDouble(deal,DEAL_COMMISSION)+HistoryDealGetDouble(deal,DEAL_SWAP)+HistoryDealGetDouble(deal,DEAL_FEE);
+         net+=value;
+         ulong pid=(ulong)HistoryDealGetInteger(deal,DEAL_POSITION_ID);
+         if(pid>0) {
+            int at=-1;for(int j=0;j<ArraySize(ids);j++)if(ids[j]==pid){at=j;break;}
+            if(at<0){at=ArraySize(ids);ArrayResize(ids,at+1);ArrayResize(values,at+1);ArrayResize(exits,at+1);ids[at]=pid;values[at]=0;exits[at]=false;}
+            values[at]+=value;long entry=HistoryDealGetInteger(deal,DEAL_ENTRY);
+            if(entry==DEAL_ENTRY_OUT || entry==DEAL_ENTRY_OUT_BY || entry==DEAL_ENTRY_INOUT)exits[at]=true;
+         }
+         long at=HistoryDealGetInteger(deal,DEAL_TIME);if(first==0 || at<first)first=at;
+      }
+      int closed=0,wins=0;double grossWin=0,grossLoss=0;
+      for(int j=0;j<ArraySize(ids);j++) {
+         if(!exits[j])continue;bool opened=false;
+         for(int k=0;k<PositionsTotal();k++)if(PositionGetTicket(k)>0 && (ulong)PositionGetInteger(POSITION_IDENTIFIER)==ids[j]){opened=true;break;}
+         if(opened)continue;closed++;
+         if(values[j]>0){wins++;grossWin+=values[j];}else grossLoss-=values[j];
+      }
+      return "{\"floating_pnl\":"+Num(AccountInfoDouble(ACCOUNT_PROFIT))+",\"realized_pnl\":"+Num(net)+",\"history_from\":"+Int(first)+",\"closed_trades\":"+Int(closed)+",\"win_rate\":"+(closed>0?Num(100.0*wins/closed):"null")+",\"profit_factor\":"+(grossLoss>0?Num(grossWin/grossLoss):"null")+"}";
+   }
    if(method=="account_info") return "{\"login\":"+Int(AccountInfoInteger(ACCOUNT_LOGIN))+
       ",\"server\":"+Quote(AccountInfoString(ACCOUNT_SERVER))+",\"trade_mode\":0,\"margin_mode\":2,\"equity\":"+
-      Num(AccountInfoDouble(ACCOUNT_EQUITY))+",\"balance\":"+Num(AccountInfoDouble(ACCOUNT_BALANCE))+
+      Num(AccountInfoDouble(ACCOUNT_EQUITY))+",\"profit\":"+Num(AccountInfoDouble(ACCOUNT_PROFIT))+",\"balance\":"+Num(AccountInfoDouble(ACCOUNT_BALANCE))+
       ",\"currency\":"+Quote(AccountInfoString(ACCOUNT_CURRENCY))+",\"trade_allowed\":"+Bool((bool)AccountInfoInteger(ACCOUNT_TRADE_ALLOWED))+"}";
    if(method=="terminal_info") return "{\"connected\":"+Bool((bool)TerminalInfoInteger(TERMINAL_CONNECTED))+
       ",\"trade_allowed\":"+Bool((bool)TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) && (bool)MQLInfoInteger(MQL_TRADE_ALLOWED))+"}";
@@ -176,7 +206,7 @@ int OnInit() {
    if(StringFind(StratixURL,"http://127.0.0.1:")!=0 || AccountID=="" || ConnectionKey=="" || !Identity()) {
       Print("Stratix: configura URL local, cuenta, clave, login y servidor DEMO HEDGING exactos."); return INIT_PARAMETERS_INCORRECT;
    }
-   EventSetMillisecondTimer(100); Print("Stratix EA v1.02 iniciado. Esperando instrucciones locales."); return INIT_SUCCEEDED;
+   EventSetMillisecondTimer(100); Print("Stratix EA v1.04 iniciado. Esperando instrucciones locales."); return INIT_SUCCEEDED;
 }
 void OnTradeTransaction(const MqlTradeTransaction &trans,const MqlTradeRequest &request,const MqlTradeResult &result) {
    if(trans.type!=TRADE_TRANSACTION_DEAL_ADD || trans.deal==0 || !HistoryDealSelect(trans.deal)) return;
@@ -204,7 +234,7 @@ void OnTimer() {
    int status=Http("GET","/poll?log_events=true&after_event_seq="+Int(lastEventSeq),"",response);
    if(status!=200) {
       if(status!=previousHttpStatus || TimeLocal()-lastConnectionWarning>=60) {
-         Print("Stratix | DESCONECTADO | HTTP=",status," error=",GetLastError(),". Revisar servidor local, clave y WebRequest.");
+         Print("Stratix | DESCONECTADO | HTTP=",status," error=",lastHttpError,". Revisar servidor local, clave y WebRequest.");
          lastConnectionWarning=TimeLocal();
       }
       previousHttpStatus=status;

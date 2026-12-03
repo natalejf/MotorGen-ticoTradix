@@ -5,7 +5,7 @@ const fs=require('node:fs');
 const src=fs.readFileSync('frontend/copy-trading.js','utf8');
 const helpers=src.slice(src.indexOf('  const assigned='),src.indexOf('  function render(){'));
 function setup(deployments=[]){
- const state={perps:{connections:[],assignments:[],copier:{}},data:{deployments,accounts:[]},strategies:[{id:'s1',name:'Algo'}],portfolios:[{id:'p1',name:'Portfolio'}],load:async()=>{},accountLabel:String,select:()=>"<select></select>",esc:String,button:(label,action,id)=>`${label}:${action}:${id}`,FormData:class{get(){return 'p1';}},$:()=>({}),api:async(...args)=>state.request=args,report:()=>{}};
+ const state={StratixSourcePicker:{mount(){}},perps:{connections:[],assignments:[],copier:{}},data:{deployments,accounts:[]},strategies:[{id:'s1',name:'Algo'}],portfolios:[{id:'p1',name:'Portfolio'}],load:async()=>{},accountLabel:String,select:()=>"<select></select>",esc:String,button:(label,action,id)=>`${label}:${action}:${id}`,FormData:class{get(){return 'p1';}},$:()=>({}),api:async(...args)=>state.request=args,report:()=>{}};
  state.dialog={querySelector:()=>state.form,close(){}};state.form={};
  state.modal=(heading,body,onSave)=>state.modalValue={heading,body,onSave};
  state.executionForm=async origin=>state.origin=origin;
@@ -84,4 +84,14 @@ test('closing the connection dialog cancels configuration after connector stop',
  c.api=async url=>{if(url==='/api/copy/status')c.dialog.open=false;return {accounts:[{id:'a',connector_active:false}]};};
  vm.runInContext(src.slice(src.indexOf('  async function withStoppedConnection('),src.indexOf('  function connectionInfo(')),c);
  let configured=false;await assert.rejects(c.withStoppedConnection('a',async()=>configured=true),/cancelado/);assert.equal(configured,false);
+});
+
+
+test('broker PnL is green for profit, red for loss and neutral at zero',()=>{
+ const c=setup();c.money=value=>String(value);
+ const account={platform:'MT5',record:{},snapshot:{performance:{realized_pnl:100,floating_pnl:-20}}};
+ assert.match(c.accountPerformance(account).badge,/stx-pnl-profit/);assert.match(c.accountPerformance(account).badge,/80/);
+ account.snapshot.performance={realized_pnl:-100,floating_pnl:20};assert.match(c.accountPerformance(account).badge,/stx-pnl-loss/);
+ account.snapshot.performance={realized_pnl:0,floating_pnl:0};assert.match(c.accountPerformance(account).badge,/stx-pnl-neutral/);
+ account.snapshot.performance={};assert.match(c.accountPerformance(account).badge,/pendiente/);
 });

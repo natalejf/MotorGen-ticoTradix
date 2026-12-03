@@ -84,27 +84,17 @@ class MFPAlgorithms:
     def listing(self):
         result=[]
         for record in self.records.values():
-            if record.get('parent_id'):continue
+            if record.get('parent_id') or record.get('archived'):continue
             result.append(dict(record,legs=[self.records[key] for key in record['children']]) if record.get('children') else record)
         return result
 
     def remove(self, key):
-        record = self.get(key)
-        if record.get('parent_id'):
-            raise ValueError('Desvincula el portafolio completo, no uno de sus componentes.')
-        keys = [key] + record.get('children', [])
-        if any(self.records[k].get('enabled') or self.records[k].get('position') or
-               self.records[k].get('journal') for k in keys):
-            raise ValueError('Pausa las entradas y cierra/reconcilia las posiciones y órdenes MFP antes de desvincular.')
-        previous = dict(self.records)
-        for k in keys:
-            del self.records[k]
-        try:
-            self.save()
-        except Exception:
-            self.records = previous
-            raise
-        return {'status': 'deleted'}
+        record=self.get(key)
+        if record.get('parent_id'):raise ValueError('Desvincula el portafolio completo.')
+        for item in [key]+record.get('children',[]):
+            self.records[item].update(enabled=False,archived=True)
+        self.save()
+        return {'status':'deleted'}
 
     def portfolio_catalogue(self):
         return [p for p in Portfolio.list_all()]
@@ -128,7 +118,7 @@ class MFPAlgorithms:
             try:
                 strategy=Strategy.from_dict(saved.get('strategy',saved))
                 result.append({'id':strategy.id,'name':strategy.name,'symbol':strategy.symbol,'timeframe':strategy.timeframe,
-                    'reasons':mfp_compatibility(strategy),'signal_timing':TIMING,'from_session':bool(saved.get('from_session'))})
+                    'folder':saved.get('folder') or saved.get('batch_name') or 'General','reasons':mfp_compatibility(strategy),'signal_timing':TIMING,'from_session':bool(saved.get('from_session'))})
             except (ValueError,KeyError):
                 continue
         return result
@@ -243,6 +233,7 @@ class MFPAlgorithms:
 
     async def toggle(self,key,enabled):
         record=self.get(key)
+        if enabled and (record.get('archived') or self.service.connection_store.get(record['connection_id']).get('archived')):raise ValueError('La cuenta o asignación fue desvinculada.')
         if record.get('children'):
             try:
                 if enabled:

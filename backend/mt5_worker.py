@@ -614,7 +614,12 @@ class MT5Worker:
         account, _ = self.verify()
         positions = self.positions()
         pending_orders=list(self.mt5.orders_get() or [])
-        store.put('snapshot',self.account['id'],dict(at=time.time(),verified_demo=True,
+        from backend.account_metrics import collect_account_metrics
+        if time.time()-getattr(self,'metrics_checked_at',0)>60:
+            self.account_metrics=collect_account_metrics(self.mt5,account,positions)
+            self.metrics_checked_at=time.time()
+        performance=dict(getattr(self,'account_metrics',{}),floating_pnl=getattr(account,'profit',getattr(self,'account_metrics',{}).get('floating_pnl')))
+        store.put('snapshot',self.account['id'],dict(at=time.time(),verified_demo=True,performance=performance,
                   login=account.login,server=account.server,balance=account.balance,equity=account.equity,
                   currency=account.currency,positions=[{k:getattr(p,k) for k in
                   ('ticket','symbol','type','volume','price_open','sl','tp','magic','comment','time')}

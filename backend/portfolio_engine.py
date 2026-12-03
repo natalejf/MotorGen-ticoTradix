@@ -51,12 +51,32 @@ class PortfolioEngine:
                 "generation_step": self.generation_step,
                 "elapsed_seconds": round(elapsed, 1),
                 "top_count": len(self.top_portfolios),
-                "best_portfolio": self.best_portfolio
+                "best_portfolio": self.candidate_summary(self.best_portfolio) if self.best_portfolio else None
             }
 
-    def get_top_portfolios(self) -> List[Dict[str, Any]]:
+    @staticmethod
+    def candidate_summary(candidate, detail=False):
+        fields=('id','name','metrics','sparkline','weights','created_at')
+        result={key:candidate[key] for key in fields if key in candidate}
+        if detail:
+            for key in ('equity_curve','individual_curves'):
+                if key in candidate:result[key]=candidate[key]
+            result['strategies']=[{'strategy':{k:s.get('strategy',s).get(k) for k in ('id','name','symbol','timeframe')},
+                                   'metrics':s.get('metrics',{})} for s in candidate.get('strategies',[])]
+        return result
+
+    def get_top_portfolios(self, summary=False) -> List[Dict[str, Any]]:
         with self.lock:
-            return list(self.top_portfolios)
+            items=list(self.top_portfolios)
+        return [self.candidate_summary(item) for item in items] if summary else items
+
+    def get_candidate_detail(self,key):
+        with self.lock:
+            item=next((p for p in self.top_portfolios if p.get('id')==key),None)
+        return self.candidate_summary(item,detail=True) if item else None
+
+    def request_stop(self):
+        self.stop_event.set()
 
     def clear_top_portfolios(self):
         with self.lock:

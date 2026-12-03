@@ -184,6 +184,7 @@ class EABroker:
             raise BridgeReadUnavailable(f'EA sin respuesta de lectura para {method}')
         raise RuntimeError(f'EA sin respuesta para {method}; no se reenvía el comando {key}')
 
+    def account_metrics(self): return self.rpc('account_metrics')
     def account_info(self): return SimpleNamespace(**self.rpc('account_info'))
     def terminal_info(self): return SimpleNamespace(**self.rpc('terminal_info'))
     def positions_get(self): return [SimpleNamespace(**p) for p in self.rpc('positions_get')]

@@ -18,6 +18,37 @@ def pool():
     return [dict(strategy=dict(id=str(i),symbol=s,timeframe="1h")) for i,s in enumerate(["EURUSD","GBPUSD","USDJPY"])]
 
 
+def test_polling_payload_never_contains_full_algorithm_trade_ledgers():
+    import json
+    engine=PortfolioEngine()
+    ledger=[{'profit':1,'details':'x'*1000}]*20000
+    source={'strategy':{'id':'algo','name':'Algo','symbol':'EURUSD','timeframe':'1h'},'trades':ledger,'equity_curve':ledger,'metrics':{'total_trades':20000}}
+    candidate={'id':'p','name':'Portfolio','strategies':[source],'metrics':{'tn_score':90},'sparkline':[1,2,3],'equity_curve':[{'equity':10000}],'individual_curves':[]}
+    engine.best_portfolio=candidate;engine.top_portfolios=[candidate]*50
+    encoded=json.dumps({'status':engine.get_status(),'top':engine.get_top_portfolios(summary=True)})
+    assert len(encoded)<20000
+    assert 'details' not in encoded and 'trades' not in encoded
+    detail=engine.get_candidate_detail('p')
+    assert detail['strategies'][0]['strategy']['id']=='algo'
+    assert 'trades' not in detail['strategies'][0]
+    assert engine.top_portfolios[0]['strategies'][0]['trades'] is ledger
+
+
+def test_api_stop_does_not_join_a_busy_portfolio_worker(monkeypatch):
+    from backend import api
+    engine=PortfolioEngine();entered=threading.Event();release=threading.Event()
+    def busy():entered.set();release.wait(3)
+    engine.worker_thread=threading.Thread(target=busy);engine.is_running=True
+    engine.worker_thread.start();assert entered.wait(1)
+    monkeypatch.setattr(api,'portfolio_engine',engine)
+    try:
+        started=time.monotonic();response=api.stop_portfolio_engine()
+        assert time.monotonic()-started<.3
+        assert response['is_stopping'] and engine.stop_event.is_set()
+    finally:
+        release.set();engine.worker_thread.join(1)
+
+
 def test_stop_during_evaluation_keeps_truthful_status_and_blocks_restart(monkeypatch):
     engine=PortfolioEngine();entered=threading.Event();release=threading.Event()
     monkeypatch.setattr(StrategyRecord,"list_all",staticmethod(pool))

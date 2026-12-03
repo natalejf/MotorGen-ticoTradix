@@ -373,7 +373,7 @@ def start_portfolio_engine(req: PortfolioEngineConfigRequest):
 
 @app.post("/api/portfolio-engine/stop")
 def stop_portfolio_engine():
-    portfolio_engine.stop_exploration()
+    portfolio_engine.request_stop()
     status=portfolio_engine.get_status()
     return {"status": "stopping" if status['is_running'] else "stopped", **status}
 
@@ -383,7 +383,13 @@ def get_portfolio_engine_status():
 
 @app.get("/api/portfolio-engine/top")
 def get_portfolio_engine_top():
-    return portfolio_engine.get_top_portfolios()
+    return portfolio_engine.get_top_portfolios(summary=True)
+
+@app.get('/api/portfolio-engine/candidate/{key}')
+def get_portfolio_candidate_detail(key:str):
+    candidate=portfolio_engine.get_candidate_detail(key)
+    if candidate is None:raise HTTPException(404,'El candidato ya no está en el ranking. Actualiza los resultados.')
+    return candidate
 
 @app.post("/api/portfolio-engine/save-candidate")
 def save_portfolio_engine_candidate(req: SavePortfolioCandidateRequest):

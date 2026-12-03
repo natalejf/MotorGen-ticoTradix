@@ -35,7 +35,7 @@ class ConnectionStore:
         return {k: v for k, v in record.items() if k != 'encrypted_key'} | {'key_configured': bool(record.get('encrypted_key'))}
 
     def listing(self):
-        return [self.public(r) for r in self.records.values()]
+        return [self.public(r) for r in self.records.values() if not r.get('archived')]
 
     def get(self, cid):
         if cid not in self.records:

@@ -102,7 +102,10 @@ def install_routes(app):
         key='nt_'+hashlib.sha256((req.connection+':'+req.account).encode()).hexdigest()[:24]
         with store.connect() as db:
             db.execute('DELETE FROM records WHERE kind=? AND id=?', ('hidden_native_account', f'nt:{req.connection}:{req.account}'))
-        try:return store.get('account',key)
+        try:
+            existing=store.get('account',key)
+            existing['archived']=False
+            return store.put('account',key,existing)
         except KeyError:pass
         return store.put('account',key,dict(id=key,name='NT8 · '+req.account,platform='NT8',connection=req.connection,
                          account_name=req.account,connection_mode='NT8',server='NinjaTrader',login=0,symbol_map={}))

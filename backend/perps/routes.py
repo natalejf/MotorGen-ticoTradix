@@ -72,16 +72,24 @@ def install_perps_routes(app, state_path=None):
         await control(request)
         return {'connections': get_service().connection_store.listing()}
 
+    def algorithm_status(svc):
+        return {'assignments':svc.algorithms.listing(),
+                'connections':[r for r in svc.connection_store.listing() if r['provider']=='mfp'],
+                'copier':{'enabled':svc.config.autopilot_enabled,'account_id':svc.config.mfp_account_id,
+                          'has_open_pair':bool(svc.progress.active_pair),'journal_pending':bool(svc.journal)}}
+
+    @router.get('/algorithms/status')
+    async def algorithms_status(request: Request):
+        await control(request)
+        return algorithm_status(get_service())
+
     @router.get('/algorithms')
     async def algorithms(request: Request):
+        import asyncio
         await control(request)
-        manager=get_service().algorithms
-        return {'assignments':manager.listing(),'strategies':manager.catalogue(),'portfolios':manager.portfolio_catalogue(),
-                'connections':[r for r in get_service().connection_store.listing() if r['provider']=='mfp'],
-                'copier': {'enabled':get_service().config.autopilot_enabled,
-                           'account_id':get_service().config.mfp_account_id,
-                           'has_open_pair':bool(get_service().progress.active_pair),
-                           'journal_pending':bool(get_service().journal)}}
+        svc=get_service()
+        catalogues=await asyncio.to_thread(lambda:(svc.algorithms.catalogue(),svc.algorithms.portfolio_catalogue()))
+        return algorithm_status(svc)|{'strategies':catalogues[0],'portfolios':catalogues[1]}
 
     @router.delete('/algorithms/{key}')
     async def delete_algorithm(request: Request, key: str):
@@ -93,33 +101,13 @@ def install_perps_routes(app, state_path=None):
     async def delete_connection(request: Request, cid: str):
         async def action(svc):
             record=svc.connection_store.get(cid)
-            if any(r['connection_id']==cid for r in svc.algorithms.records.values()):
-                raise ValueError('Desvincula primero los algoritmos y portafolios de esta conexión.')
-            if cid in svc.algorithms.feeds:
-                await svc.algorithms.feeds[cid].close()
-                del svc.algorithms.feeds[cid]
-            if cid in svc.algorithms.connectors:
-                await svc.algorithms.connectors[cid].disconnect()
-                del svc.algorithms.connectors[cid]
-            cfg=svc.config
-            selected=(record['provider']=='mfp' and record.get('account_id') and record['account_id']==cfg.mfp_account_id) or (record['provider']=='mt5' and record.get('login')==cfg.mt5_login and record.get('server')==cfg.mt5_server)
-            if selected:
-                if cfg.autopilot_enabled or svc.progress.active_pair or svc.journal:
-                    raise ValueError('Detén y reconcilia el copiador antes de eliminar su conexión.')
-                if record['provider']=='mfp':
-                    cfg.mfp_account_id=''
-                    cfg.mfp_api_key=''
-                    svc._secret_path.unlink(missing_ok=True)
-                else:
-                    cfg.mt5_login=0
-                    cfg.mt5_server=''
+            for assignment in list(svc.algorithms.listing()):
+                if assignment['connection_id']==cid:svc.algorithms.remove(assignment['id'])
+            record['archived']=True
+            svc.connection_store.save()
+            if record['provider']=='mfp' and record.get('account_id')==svc.config.mfp_account_id:
+                svc.config.autopilot_enabled=False
                 svc._save_state()
-            previous=svc.connection_store.records.pop(cid)
-            try:
-                svc.connection_store.save()
-            except Exception:
-                svc.connection_store.records[cid]=previous
-                raise
             return {'status':'deleted'}
         return await invoke(request, action)
 

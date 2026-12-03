@@ -84,28 +84,26 @@ def test_probe_failure_clears_old_connection(monkeypatch):
     assert 'sin respuesta' in row['snapshot']['error']
 
 
-def test_delete_account_blocks_pending_close_then_removes_group_membership():
-    store.put('account', 'account1', account())
-    store.put('group', 'g', dict(id='g', account_ids=['account1', 'other']))
-    store.put('deployment', 'd', dict(id='d', account_id='account1', state='CLOSING'))
-    client = TestClient(app)
-    assert client.delete('/api/copy/accounts/account1').status_code == 409
-    store.put('deployment', 'd', dict(id='d', account_id='account1', state='STOPPED'))
-    assert client.delete('/api/copy/accounts/account1').status_code == 200
-    assert store.get('group', 'g')['account_ids'] == ['other']
-    with pytest.raises(KeyError):
-        store.get('account', 'account1')
+def test_delete_account_unlinks_immediately_and_retains_cleanup():
+    store.put('account','account1',account())
+    store.put('group','g',dict(id='g',account_ids=['account1','other']))
+    store.put('deployment','d',dict(id='d',account_id='account1',state='CLOSING'))
+    client=TestClient(app)
+    assert client.delete('/api/copy/accounts/account1').status_code==200
+    assert store.get('account','account1')['archived']
+    assert not client.get('/api/copy/status').json()['accounts']
+    assert store.get('deployment','d')['state']=='CLOSING'
+    assert store.get('deployment','d')['account_unlinked']
+    assert store.get('group','g')['account_ids']==['other']
 
 
-def test_delete_account_cannot_forget_running_connector_or_copy_master():
-    store.put('account', 'account1', account())
-    store.lease('account1', 'running')
-    client = TestClient(app)
-    assert client.delete('/api/copy/accounts/account1').status_code == 409
-    with store.connect() as db:
-        db.execute('DELETE FROM leases')
-    store.put('deployment', 'd', dict(id='d', account_id='other', source_type='account', source_id='account1', state='ACTIVE'))
-    assert client.delete('/api/copy/accounts/account1').status_code == 409
+def test_delete_running_account_hides_it_and_pauses_copy_followers():
+    store.put('account','account1',account())
+    store.lease('account1','running')
+    store.put('deployment','d',dict(id='d',account_id='other',source_type='account',source_id='account1',state='ACTIVE'))
+    assert TestClient(app).delete('/api/copy/accounts/account1').status_code==200
+    assert store.get('deployment','d')['state']=='PAUSED'
+    assert store.get('worker_control','account1')['stop']
 
 
 def test_native_account_removal_persists_and_can_be_readded():

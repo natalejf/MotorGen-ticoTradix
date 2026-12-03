@@ -2575,6 +2575,7 @@ window.startPortfolioEngine = startPortfolioEngine;
 async function stopPortfolioEngine() {
   if (state.portEngineStopPending) return;
   state.portEngineStopPending = true;
+  state.portEngineAbortController?.abort();
   state.portEnginePollVersion = (state.portEnginePollVersion || 0) + 1;
   updatePortEngineUIState(true, true);
   try {
@@ -2614,11 +2615,13 @@ function updatePortEngineUIState(isRunning, isStopping = false) {
 async function pollPortfolioEngine() {
   if (state.portEnginePolling) return;
   state.portEnginePolling = true;
+  const controller=new AbortController();state.portEngineAbortController=controller;
+  const timeout=setTimeout(()=>controller.abort(),12000);
   const version = state.portEnginePollVersion = state.portEnginePollVersion || 0;
   try {
     const [resStatus, resTop] = await Promise.all([
-      fetch('/api/portfolio-engine/status'),
-      fetch('/api/portfolio-engine/top')
+      fetch('/api/portfolio-engine/status',{signal:controller.signal}),
+      fetch('/api/portfolio-engine/top',{signal:controller.signal})
     ]);
 
     if (!resStatus.ok || !resTop.ok) return;
@@ -2651,11 +2654,13 @@ async function pollPortfolioEngine() {
       if (bestSharpeEl) bestSharpeEl.textContent = (bm.combined_sharpe || 1.0).toFixed(2);
     }
 
-    renderPortfolioEngineCards(topItems);
+    const signature=JSON.stringify(topItems.map(p=>[p.id,p.name]));
+    if(signature!==state.portEngineRenderSignature){state.portEngineRenderSignature=signature;renderPortfolioEngineCards(topItems);}
 
   } catch (err) {
-    console.error('Error polling portfolio engine:', err);
+    if(err.name!=='AbortError')console.error('Error polling portfolio engine:', err);
   } finally {
+    clearTimeout(timeout);if(state.portEngineAbortController===controller)state.portEngineAbortController=null;
     state.portEnginePolling = false;
   }
 }
@@ -2854,12 +2859,13 @@ function renderMiniSparklineSvg(sparkline, idx = 0) {
   `;
 }
 
-function openLivePortfolioCandidateModal(candId) {
-  const p = (window.__livePortfoliosCache || []).find(it => it.id === candId);
+async function openLivePortfolioCandidateModal(candId) {
+  let p = (window.__livePortfoliosCache || []).find(it => it.id === candId);
   if (!p) {
     alert('Portafolio no encontrado.');
     return;
   }
+  try{const response=await fetch('/api/portfolio-engine/candidate/'+encodeURIComponent(candId));if(!response.ok)throw Error('El candidato ya no está disponible en el ranking.');p=await response.json();}catch(error){alert(error.message);return;}
   const modal = document.getElementById('portfolio-detail-modal');
   if (!modal) return;
   modal.classList.remove('hidden');

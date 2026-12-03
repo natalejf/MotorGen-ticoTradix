@@ -132,55 +132,34 @@ def start_local_worker(key):
 
 
 def remove_account(record):
-    """Forget a local connection only after all of its assignments are stopped."""
-    key = record['id']
-    native = record.get('platform') == 'NT8'
-    ui_key = f"nt:{record.get('connection')}:{record.get('account_name')}" if native else key
-    occupied = [d for d in listing('deployment') if d.get('state') != 'STOPPED' and
-           (d.get('account_id') == key or d.get('ui_account_id') == ui_key or
-            (d.get('source_type') == 'account' and d.get('source_id') == key))]
-    if occupied:
-        if all(d.get('state') == 'CLOSING' for d in occupied):
-            raise HTTPException(409, 'La estrategia ya está desvinculada. Falta confirmar el cierre con el broker; revisa Cierres pendientes.')
-        raise HTTPException(409, 'Desvincula las asignaciones y espera su cierre confirmado antes de eliminar la cuenta.')
-    if native:
-        try:
-            snapshot = get('ninja_snapshot', record['connection'])
-        except KeyError:
-            snapshot = {}
-        row = next((a for a in snapshot.get('accounts', []) if a.get('name') == record['account_name']), {})
-        if row.get('enabled') or row.get('status') == 'EN PROCESO' or row.get('position_quantity'):
-            raise HTTPException(409, 'Detén el grupo de Futuros antes de quitar esta cuenta.')
-        try:
-            applied = get('ninja_config_ack', record['connection'])
-        except KeyError:
-            applied = {}
-        if applied.get('group_id') and record['account_name'] in applied.get('settings', {}).get('accounts', []):
-            raise HTTPException(409, 'Quita la cuenta del grupo de Futuros y confirma la actualización en el AddOn antes de eliminarla.')
-        try:
-            queue = get('ninja_queue', record['connection'])
-        except KeyError:
-            queue = {}
-        if queue.get('state') not in (None, 'STOPPED', 'COMPLETED') and any(
-                item.get('state') not in ('STOPPED', 'COMPLETED') and
-                record['account_name'] in item.get('settings', {}).get('accounts', [])
-                for item in queue.get('items', [])):
-            raise HTTPException(409, 'La cuenta tiene una asignación pendiente en Futuros. Retírala de la cola primero.')
-    with connect() as db:
-        active = db.execute('SELECT expires FROM leases WHERE account=?', (key,)).fetchone()
-        if not native and active and active['expires'] > time.time():
-            raise HTTPException(409, 'Detén primero el conector desde la tarjeta de la cuenta.')
-        db.execute('DELETE FROM records WHERE id=? AND kind IN (\'account\',\'snapshot\',\'connection_check\',\'ea_key\')', (key,))
-    put('worker_control', key, {'stop': True})
+    """Unlink immediately; keep private recovery records for outstanding positions."""
+    key=record['id']
+    try:record=dict(get('account',key),**record)
+    except KeyError:
+        if record.get('platform')=='NT8':record=dict(name='NT8 · '+record.get('account_name',''),login=0,server='NinjaTrader',connection_mode='NT8',symbol_map={},**record)
+    native=record.get('platform')=='NT8'
+    ui_key=f"nt:{record.get('connection')}:{record.get('account_name')}" if native else key
+    pending=False
+    for deployment in listing('deployment'):
+        if deployment.get('state')=='STOPPED':continue
+        if deployment.get('account_id')==key or deployment.get('ui_account_id')==ui_key:
+            deployment.update(state='CLOSING',detached_at=time.time(),account_unlinked=True)
+            put('deployment',deployment['id'],deployment)
+            pending=True
+        elif deployment.get('source_type')=='account' and deployment.get('source_id')==key:
+            deployment['state']='PAUSED'
+            put('deployment',deployment['id'],deployment)
+    archived=dict(record,archived=True,unlinked_at=time.time())
+    put('account',key,archived)
+    if not pending:put('worker_control',key,{'stop':True})
     for master in listing('master'):
-        if master['account_id'] == key:
-            with connect() as db:
-                db.execute('DELETE FROM records WHERE kind=? AND id=?', ('master', master['id']))
+        if master['account_id']==key:
+            with connect() as db:db.execute('DELETE FROM records WHERE kind=? AND id=?',('master',master['id']))
     for group in listing('group'):
-        if key in group.get('account_ids', []):
+        if key in group.get('account_ids',[]):
             group['account_ids'].remove(key)
-            put('group', group['id'], group)
-    return {'status': 'deleted'}
+            put('group',group['id'],group)
+    return {'status':'deleted','pending_cleanup':pending}
 
 
 class AccountRequest(BaseModel):
@@ -358,7 +337,7 @@ def install_copy_routes(app):
 
     @app.get('/api/copy/status')
     def status():
-        accounts = listing('account')
+        accounts = [a for a in listing('account') if not a.get('archived')]
         for account in accounts:
             with connect() as db:
                 worker_lease = db.execute('SELECT expires FROM leases WHERE account=?', (account['id'],)).fetchone()
@@ -425,7 +404,7 @@ def install_copy_routes(app):
             return {'id': key, 'status': 'disconnected' if snapshot.get('error') else 'connected'}
 
         with ThreadPoolExecutor(max_workers=4) as pool:
-            results = list(pool.map(check, listing('account')))
+            results = list(pool.map(check, [a for a in listing('account') if not a.get('archived')]))
         return {'results': results}
 
     @app.delete('/api/copy/accounts/{key}')
@@ -439,6 +418,9 @@ def install_copy_routes(app):
             raise HTTPException(400, 'Indica la ruta existente de terminal64.exe')
         for existing in listing('account'):
             if existing['login'] == req.login and existing['server'] == req.server:
+                if existing.get('archived'):
+                    existing.update(archived=False,name=req.name)
+                    return put('account',existing['id'],existing)
                 raise HTTPException(409, 'Esa cuenta ya está registrada')
             if req.connection_mode=='PYTHON' and existing.get('connection_mode','PYTHON')=='PYTHON' and Path(existing['terminal_path']).resolve() == path:
                 raise HTTPException(409, 'Cada cuenta simultánea necesita una instalación de terminal independiente')
@@ -531,6 +513,7 @@ def install_copy_routes(app):
     @app.post('/api/copy/deployments')
     def deployment(req: DeploymentRequest):
         target_account=required('account', req.account_id)
+        if target_account.get('archived'):raise HTTPException(409,'Vuelve a vincular la cuenta antes de iniciar una asignación.')
         if req.risk_mode=='FIXED_LOT' and req.fixed_lot<=0:
             raise HTTPException(400,'Lote fijo debe ser mayor que cero')
         if req.source_type!='account' and req.risk_mode not in ('FIXED_LOT','RISK_PERCENT'):

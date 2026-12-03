@@ -33,3 +33,16 @@ Se reprodujeron los mismos dos fallos en una copia aislada del commit base 1655d
 - 85 pruebas Python aprobadas: recuperación EA, cambio EA/Python con CLOSING, identidad y magic preservados, validación de terminales, URL real de vinculación y controles del ejecutor.
 - 11 pruebas Node aprobadas, incluidas cancelación del asistente y desvinculación visible separada del cierre.
 - Revisión visual en navegador con datos ficticios: tarjeta compacta, menú, AccountID y datos persistentes, cambio visual a Python y selector de plataformas mediante tarjetas. No se enviaron órdenes ni se cambiaron las cuentas del usuario.
+
+
+## Eliminación inmediata, métricas y bloqueo de portafolios
+
+- La eliminación/desvinculación retira el vínculo de la interfaz inmediatamente y archiva las referencias pendientes. Pruebas actualizadas para MT5/NT8/MFP; no se ejecutaron eliminaciones sobre las cuentas del usuario.
+- Se comprobaron PnL neto de ejecuciones, exclusión de depósitos, fees y posiciones parciales; el selector conserva carpetas y busca sin depender de acentos.
+- 100 pruebas Python de cuentas, métricas, ejecución y puentes aprobadas; después de corregir el motor, 29 pruebas relevantes adicionales también pasaron (hay solapamiento entre grupos). 14 pruebas Node aprobadas.
+- El ranking de portafolios contenía los trades completos de sus algoritmos. Las respuestas periódicas son ahora resúmenes y el detalle se solicita aparte. Una prueba con 20.000 trades por algoritmo comprueba que no se serialicen en el ranking; la detención del API no espera al join del worker.
+- El EA reinicia el error antes de WebRequest, captura su resultado antes de convertir buffers y evita convertir arrays de respuesta vacíos. Error 4006 significa array inválido según la documentación MQL5; no acredita por sí mismo un problema de clave.
+- EA v1.04 compilado con MetaEditor: 0 errores, 0 advertencias. No se instaló ni ejecutó en el terminal del usuario.
+- Revisión de navegador aislada: buscador, carpeta Forex, estado sin resultados, selección explícita y PnL positivo/negativo con cuentas ficticias.
+
+- Se separó /api/perps/algorithms/status del catálogo completo para que Cuentas no vuelva a leer los historiales de la biblioteca cada tres segundos. La carga del catálogo completo se traslada fuera del event loop; hay una prueba específica que lo verifica.

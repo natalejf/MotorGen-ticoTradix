@@ -15,7 +15,8 @@ def inspect_terminal(mt5, account):
         orders = mt5.orders_get()
         if orders is None:
             raise RuntimeError('No se pudieron consultar las órdenes del terminal')
-        return dict(at=time.time(), verified_demo=True, login=info.login,
+        from backend.account_metrics import collect_account_metrics
+        return dict(at=time.time(), verified_demo=True,performance=collect_account_metrics(mt5,info,positions), login=info.login,
                     server=info.server, balance=info.balance, equity=info.equity,
                     currency=info.currency,
                     positions=[{k: getattr(p, k) for k in
