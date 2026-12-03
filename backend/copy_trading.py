@@ -183,6 +183,7 @@ class ConnectionModeRequest(BaseModel):
 
 
 class DeploymentRequest(BaseModel):
+    confirm_bar_close: bool = True
     position_sizing: PositionSizing | None = None
     name: str = Field(min_length=1, max_length=100)
     account_id: str
@@ -233,6 +234,7 @@ class MasterRequest(BaseModel):
 
 
 class ExecutionRequest(BaseModel):
+    confirm_bar_close: bool = True
     position_sizing: PositionSizing | None = None
     source_type: str = Field(default='strategy',pattern='^(strategy|portfolio)$')
     source_id: str = Field(pattern=r'^[A-Za-z0-9_-]{1,100}$')
@@ -528,6 +530,8 @@ def install_copy_routes(app):
     @app.post('/api/copy/deployments')
     def deployment(req: DeploymentRequest):
         target_account=required('account', req.account_id)
+        if not req.confirm_bar_close and target_account.get('platform') == 'NT8':
+            raise HTTPException(422,'La evaluación intravela por conector está disponible en MT5. NinjaTrader conserva su modalidad actual.')
         if target_account.get('archived'):raise HTTPException(409,'Vuelve a vincular la cuenta antes de iniciar una asignación.')
         if req.risk_mode=='FIXED_LOT' and req.fixed_lot<=0:
             raise HTTPException(400,'Lote fijo debe ser mayor que cero')
@@ -649,6 +653,7 @@ def install_copy_routes(app):
                 put('sizing_day',record['id'],state)
         put('deployment',record['id'],record)
         log(req.account_id,record['id'],f'INICIO · {name} · configuración del {"algoritmo" if req.source_type=="strategy" else "portafolio"}')
+        log(req.account_id,record['id'],'ENTRADAS · '+('confirmación al cierre; misma temporalidad de señal que el backtest' if req.confirm_bar_close else 'vela en formación por consultas del conector; no todos los ticks; backtest al cierre no equivalente'))
         return record
 
     @app.patch('/api/execution/sessions/{key}/sizing')

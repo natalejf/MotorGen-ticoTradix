@@ -112,13 +112,13 @@ class MT5Worker:
             raise MarketDataUnavailable(f'Cotización obsoleta: {symbol}')
         return info, tick
 
-    def bars(self, symbol, timeframe):
+    def bars(self, symbol, timeframe, include_forming=False):
         if not self.mt5.symbol_select(symbol, True):
             raise RuntimeError(f'Símbolo MT5 no disponible: {symbol}; configura su nombre exacto en el bróker')
         tf = getattr(self.mt5,{'15m':'TIMEFRAME_M15','30m':'TIMEFRAME_M30','1h':'TIMEFRAME_H1',
                               '4h':'TIMEFRAME_H4','1d':'TIMEFRAME_D1'}[timeframe])
-        rates = self.mt5.copy_rates_from_pos(symbol, tf, 1, 1000)
-        if rates is None or len(rates) < 200:
+        rates = self.mt5.copy_rates_from_pos(symbol, tf, 0 if include_forming else 1, 1000)
+        if rates is None or len(rates) < (201 if include_forming else 200):
             raise RuntimeError(f'Histórico insuficiente en MT5: {symbol}/{timeframe} (mínimo 200 velas cerradas)')
         frame = pd.DataFrame(rates)
         frame.index = pd.to_datetime(frame.pop('time'), unit='s', utc=True).dt.tz_localize(None)
@@ -390,9 +390,13 @@ class MT5Worker:
 
     def algorithm(self, deployment, runtime, item, index, may_open):
         strategy = Strategy.from_dict(item['strategy'])
+        intrabar = not deployment.get('confirm_bar_close', True)
         symbol = deployment['symbol_map'].get(strategy.symbol, strategy.symbol)
         self.tick(symbol, deployment)
-        bars = self.bars(symbol, strategy.timeframe)
+        bars = self.bars(symbol, strategy.timeframe, include_forming=True) if intrabar else self.bars(symbol, strategy.timeframe)
+        decision_time = pd.Timestamp.now(tz='UTC').tz_localize(None) if intrabar else bars.index[-1] + pd.Timedelta(seconds=TF_SECONDS[strategy.timeframe])
+        if intrabar and not (bars.index[-1] <= decision_time < bars.index[-1] + pd.Timedelta(seconds=TF_SECONDS[strategy.timeframe])):
+            raise MarketDataUnavailable('La vela en formación no corresponde al intervalo actual')
         macro = [name[6:] for name in strategy.get_used_indicators() if name.startswith('MACRO_')]
         if macro:
             from backend.macro_manager import macro_manager
@@ -404,27 +408,29 @@ class MT5Worker:
             if macro:
                 higher = macro_manager.attach_macro(higher, macro)
             # HTF bars must have closed no later than the decision bar's close.
-            decision_time = bars.index[-1] + pd.Timedelta(seconds=TF_SECONDS[strategy.timeframe])
             higher = higher[higher.index + pd.Timedelta(seconds=TF_SECONDS[strategy.mtf_timeframe]) <= decision_time]
             if len(higher) < 200:
                 raise RuntimeError('Sin historial HTF cerrado suficiente')
             hb, hs = self.signals.generate_signal_arrays(higher, strategy)
             buy, sell = buy and bool(hb[-1]), sell and bool(hs[-1])
         evaluated_bar = bars.index[-1].isoformat()
-        if runtime.setdefault('evaluations', {}).get(str(index)) != evaluated_bar:
+        evaluation_key = f'{evaluated_bar}:{buy}:{sell}' if intrabar else evaluated_bar
+        if runtime.setdefault('evaluations', {}).get(str(index)) != evaluation_key:
             from backend.execution_contract import TIMING
             store.put('evaluation', f'{deployment["id"]}:{index}', dict(deployment=deployment['id'],
                 name=strategy.name,strategy_id=strategy.id,entry_order_type=strategy.entry_order_type,
-                symbol=symbol,timeframe=strategy.timeframe,signal_timing=TIMING,
-                last_closed_bar=evaluated_bar,decision_at=(bars.index[-1]+pd.Timedelta(seconds=TF_SECONDS[strategy.timeframe])).isoformat(),
+                symbol=symbol,timeframe=strategy.timeframe,signal_timing='live_intrabar_poll' if intrabar else TIMING,
+                last_closed_bar=bars.index[-2].isoformat() if intrabar else evaluated_bar,
+                forming_bar=evaluated_bar if intrabar else None,decision_at=decision_time.isoformat(),
+                backtest_timing=TIMING,backtest_execution_match=not intrabar,
                 buy=buy,sell=sell,status='SIGNAL' if buy or sell else 'WAITING_SIGNAL',checked_at=time.time()))
-            runtime['evaluations'][str(index)] = evaluated_bar
+            runtime['evaluations'][str(index)] = evaluation_key
         atr = float((indicator_engine.atr_smoothed(bars,14,50) if strategy.exit_mode == 'ATR_SMOOTHED' else indicator_engine.atr(bars,14)).iloc[-1])
         if not math.isfinite(atr) or atr <= 0:
             raise RuntimeError('ATR no disponible')
         tag = f'{deployment["id"]}:algo:{index}'
         if tag not in self.ready_algorithms:
-            store.log(self.account['id'],deployment['id'],f'ALGORITMO LISTO · {strategy.name} [{strategy.id}] · {symbol}/{strategy.timeframe} · {len(bars)} velas cerradas · entrada {strategy.entry_order_type} · salida {strategy.exit_mode}')
+            store.log(self.account['id'],deployment['id'],f'ALGORITMO LISTO · {strategy.name} [{strategy.id}] · {symbol}/{strategy.timeframe} · '+('intravela por actualizaciones del conector; backtest al cierre' if intrabar else f'{len(bars)} velas cerradas')+f' · entrada {strategy.entry_order_type} · salida {strategy.exit_mode}')
             self.ready_algorithms.add(tag)
         magic = deployment['magic']+index
         sub = dict(deployment, magic=magic,name=strategy.name)
@@ -454,7 +460,8 @@ class MT5Worker:
                 self.close_position(sub,position,reason='schedule')
                 continue
             entry_bar=(position.time//TF_SECONDS[strategy.timeframe])*TF_SECONDS[strategy.timeframe]
-            closed_bars=int(((bars.index.astype('int64')//10**9)>=entry_bar).sum())
+            closed_index=bars.index[:-1] if intrabar else bars.index
+            closed_bars=int(((closed_index.astype('int64')//10**9)>=entry_bar).sum())
             if strategy.exit_mode == 'TIME_EXIT' and closed_bars>=strategy.max_bars:
                 self.close_position(sub,position,reason='time')
                 continue
@@ -483,7 +490,10 @@ class MT5Worker:
                 for order in orders:cancel_pending(self,sub,order)
             store.put('runtime',deployment['id'],runtime)
             return
-        runtime['bars'][tag] = bar
+        # Intrabar: a false signal must not consume the forming candle. Reserve
+        # the candle only once a tradable signal reaches order submission.
+        if not intrabar:
+            runtime['bars'][tag] = bar
         store.put('runtime',deployment['id'],runtime)
         if not may_open or positions or old_bar == bar:
             return
@@ -492,6 +502,7 @@ class MT5Worker:
         if strategy.close_before_weekend and now.weekday() >= 4 and now.hour >= 20:
             return
         if not buy and not sell:
+            if intrabar:return
             store.log(self.account['id'],deployment['id'],f'SIN SEÑAL · {strategy.name} · vela cerrada {bar}')
             return
         if strategy.max_daily_trades>0 and runtime.get('entry_counts',{}).get(daily_key,0)>=strategy.max_daily_trades:
@@ -526,14 +537,17 @@ class MT5Worker:
             tp_distance=max(tp_distance,sl_distance*strategy.reward_risk_ratio)
         sign = 1 if direction=='BUY' else -1
         key=f'{tag}:{bar}'
+        if intrabar:
+            runtime['bars'][tag] = bar
+            store.put('runtime',deployment['id'],runtime)
         conditions=strategy.buy_conditions if direction=='BUY' else strategy.sell_conditions
-        store.log(self.account['id'],deployment['id'],f'SEÑAL {direction} {strategy.entry_order_type} · {strategy.name} [{strategy.id}] · vela cerrada {bar} · '+
+        store.log(self.account['id'],deployment['id'],f'SEÑAL {direction} {strategy.entry_order_type} · {strategy.name} [{strategy.id}] · '+('vela en formación ' if intrabar else 'vela cerrada ')+f'{bar} · '+
                   ' Y '.join(c.to_human_string() for c in conditions))
         evaluation=store.get('evaluation',f'{deployment["id"]}:{index}')
         try:
             result=self.open_position(sub,key,symbol,direction,entry-sign*sl_distance,entry+sign*tp_distance,item['weight'],
                 entry_order_type=strategy.entry_order_type,entry_price=entry,
-                expiration=int(bars.index[-1].timestamp())+2*TF_SECONDS[strategy.timeframe])
+                expiration=int(bars.index[-1].timestamp())+(1 if intrabar else 2)*TF_SECONDS[strategy.timeframe])
         except Exception as error:
             with store.connect() as db:
                 action=db.execute('SELECT state FROM actions WHERE id=?',(key,)).fetchone()
