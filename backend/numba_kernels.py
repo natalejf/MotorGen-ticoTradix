@@ -400,10 +400,8 @@ def simulate_backtest_numba(
     tr_avg_levels = np.empty(max_trades, dtype=np.int32)
     n_trades = 0
 
-    # Equity curve sampling (same stride as Python reference: max(1, int(n / 250)))
-    eq_stride = n // 250
-    if eq_stride < 1:
-        eq_stride = 1
+    # Metrics must use every bar, never the decimated display curve.
+    eq_stride = 1
     max_eq = (n // eq_stride) + 4
     eq_idx = np.empty(max_eq, dtype=np.int64)
     eq_vals = np.empty(max_eq, dtype=np.float64)
@@ -499,315 +497,6 @@ def simulate_backtest_numba(
         # Decisions at bar open cannot know this bar's eventual high/low/close.
         raw_atr = atr_series[i - 1]
         cur_atr = raw_atr if (not math.isnan(raw_atr) and raw_atr > min_atr) else min_atr
-
-        # ----------------------------------------------------
-        # 1. Manage existing open trade
-        # ----------------------------------------------------
-        if in_trade:
-            t_bars_held += 1
-
-            # Overnight swap accrual
-            if t_last_swap_day != d_id:
-                if swap_long_per_lot != 0.0 or swap_short_per_lot != 0.0:
-                    sw = (swap_long_per_lot if t_dir == 1 else swap_short_per_lot) * t_size
-                    balance += sw
-                t_last_swap_day = d_id
-
-            closed = False
-            exit_price = 0.0
-            exit_reason = 0
-
-            # Weekend exit rule
-            if close_before_weekend and weekdays[i] == 4 and hours[i] >= 20:
-                closed = True
-                exit_price = opens[i] if fast_mode else closes[i]
-                exit_reason = REASON_WEEKEND_CLOSE
-
-            # NY close rule
-            if (not closed) and close_before_ny_close and hours[i] >= 20:
-                closed = True
-                exit_price = opens[i] if fast_mode else closes[i]
-                exit_reason = REASON_NY_CLOSE
-
-            if not closed:
-                if precise_mode:
-                    o_i = opens[i]
-                    h_i = highs[i]
-                    l_i = lows[i]
-                    c_i = closes[i]
-                    if c_i >= o_i:
-                        a0, a1, a2, a3 = o_i, l_i, h_i, c_i
-                    else:
-                        a0, a1, a2, a3 = o_i, h_i, l_i, c_i
-                    n_pts = 0
-                    inv_sub = 1.0 / float(n_sub)
-                    for s_idx in range(n_sub):
-                        intra_pts[n_pts] = a0 + (a1 - a0) * (s_idx * inv_sub)
-                        n_pts += 1
-                    for s_idx in range(n_sub):
-                        intra_pts[n_pts] = a1 + (a2 - a1) * (s_idx * inv_sub)
-                        n_pts += 1
-                    for s_idx in range(n_sub):
-                        intra_pts[n_pts] = a2 + (a3 - a2) * (s_idx * inv_sub)
-                        n_pts += 1
-                    intra_pts[n_pts] = a3
-                    n_pts += 1
-                    ext_hi = o_i
-                    ext_lo = o_i
-                else:
-                    n_pts = 1
-                    ext_hi = highs[i]
-                    ext_lo = lows[i]
-
-                for p_idx in range(n_pts):
-                    if precise_mode:
-                        sub_p = intra_pts[p_idx]
-                        if sub_p > ext_hi:
-                            ext_hi = sub_p
-                        if sub_p < ext_lo:
-                            ext_lo = sub_p
-                        chk_hi = sub_p
-                        chk_lo = sub_p
-                    else:
-                        chk_hi = opens[i] if fast_mode else highs[i]
-                        chk_lo = opens[i] if fast_mode else lows[i]
-
-                    if t_dir == 1:
-                        if trail_mod:
-                            if ext_hi > t_mfe:
-                                t_mfe = ext_hi
-                            new_sl = t_mfe - (trail_atr * cur_atr)
-                            if new_sl > t_sl:
-                                t_sl = new_sl
-                        if be_mod:
-                            if (not t_be_activated) and (ext_hi - t_entry_price) >= (be_atr * cur_atr):
-                                t_sl = t_entry_price + (spread * 0.5)
-                                t_be_activated = True
-                        if exit_code == EXIT_STRUCTURE_SWING and has_swing:
-                            new_sl = swing_lo[i - 1]
-                            if new_sl > t_sl and new_sl < t_entry_price:
-                                t_sl = new_sl
-                        elif exit_code == EXIT_TIME_EXIT and t_bars_held >= max_bars:
-                            closed = True
-                            exit_price = closes[i]
-                            exit_reason = REASON_TIME_EXIT
-
-                        if not closed:
-                            if chk_lo <= t_sl:
-                                closed = True
-                                exit_price = t_sl - slippage
-                                exit_reason = REASON_STOP_LOSS
-                            elif chk_hi >= t_tp:
-                                if exit_code == EXIT_PARTIAL_TP and (not t_partial_done) and (not t_tp1_hit):
-                                    tp1_ref = t_tp1 if t_has_tp1 else t_tp
-                                    if ext_hi >= tp1_ref and ext_hi < t_tp:
-                                        t_tp1_hit = True
-                                        closed = False
-                                    elif ext_hi >= t_tp:
-                                        closed = True
-                                        exit_price = t_tp
-                                        exit_reason = REASON_TAKE_PROFIT
-                                elif exit_code == EXIT_PARTIAL_TP and t_partial_done:
-                                    if ext_hi >= t_tp:
-                                        closed = True
-                                        exit_price = t_tp
-                                        exit_reason = REASON_TAKE_PROFIT
-                                else:
-                                    closed = True
-                                    exit_price = t_tp
-                                    exit_reason = REASON_TAKE_PROFIT
-
-                            if exit_code == EXIT_PARTIAL_TP and (not t_partial_done) and t_has_tp1:
-                                if ext_hi >= t_tp1:
-                                    partial_size = _round2(t_size * (partial_pct / 100.0))
-                                    if partial_size >= 0.01:
-                                        add_pnl = (t_tp1 - t_entry_price) * point_val * partial_size - commission_per_lot * partial_size
-                                        balance += add_pnl
-                                        t_size = _round2(t_size - partial_size)
-                                        t_partial_done = True
-                                        tr_dir[n_trades] = 1
-                                        tr_entry_idx[n_trades] = t_entry_idx
-                                        tr_exit_idx[n_trades] = i
-                                        tr_entry_price[n_trades] = t_entry_price
-                                        tr_exit_price[n_trades] = t_tp1
-                                        tr_size[n_trades] = partial_size
-                                        tr_pnl[n_trades] = _round2(add_pnl)
-                                        tr_pips[n_trades] = _round1((t_tp1 - t_entry_price) / pip_size)
-                                        tr_bars[n_trades] = t_bars_held
-                                        tr_reason[n_trades] = REASON_PARTIAL_TP1
-                                        tr_bal_after[n_trades] = _round2(balance)
-                                        tr_avg_levels[n_trades] = 0
-                                        n_trades += 1
-                                        t_sl = t_entry_price + (spread * 0.5)
-                    else:
-                        # SELL
-                        if trail_mod:
-                            if ext_lo < t_mfe:
-                                t_mfe = ext_lo
-                            new_sl = t_mfe + (trail_atr * cur_atr)
-                            if new_sl < t_sl:
-                                t_sl = new_sl
-                        if be_mod:
-                            if (not t_be_activated) and (t_entry_price - ext_lo) >= (be_atr * cur_atr):
-                                t_sl = t_entry_price - (spread * 0.5)
-                                t_be_activated = True
-                        if exit_code == EXIT_STRUCTURE_SWING and has_swing:
-                            new_sl = swing_hi[i - 1]
-                            if new_sl < t_sl and new_sl > t_entry_price:
-                                t_sl = new_sl
-                        elif exit_code == EXIT_TIME_EXIT and t_bars_held >= max_bars:
-                            closed = True
-                            exit_price = closes[i]
-                            exit_reason = REASON_TIME_EXIT
-
-                        if not closed:
-                            if chk_hi >= t_sl:
-                                closed = True
-                                exit_price = t_sl + slippage
-                                exit_reason = REASON_STOP_LOSS
-                            elif chk_lo <= t_tp:
-                                if exit_code == EXIT_PARTIAL_TP and (not t_partial_done):
-                                    if t_has_tp1 and ext_lo <= t_tp1 and ext_lo > t_tp:
-                                        t_tp1_hit = True
-                                    elif ext_lo <= t_tp:
-                                        closed = True
-                                        exit_price = t_tp
-                                        exit_reason = REASON_TAKE_PROFIT
-                                else:
-                                    closed = True
-                                    exit_price = t_tp
-                                    exit_reason = REASON_TAKE_PROFIT
-
-                            if exit_code == EXIT_PARTIAL_TP and (not t_partial_done) and t_has_tp1:
-                                if ext_lo <= t_tp1:
-                                    partial_size = _round2(t_size * (partial_pct / 100.0))
-                                    if partial_size >= 0.01:
-                                        add_pnl = (t_entry_price - t_tp1) * point_val * partial_size - commission_per_lot * partial_size
-                                        balance += add_pnl
-                                        t_size = _round2(t_size - partial_size)
-                                        t_partial_done = True
-                                        tr_dir[n_trades] = -1
-                                        tr_entry_idx[n_trades] = t_entry_idx
-                                        tr_exit_idx[n_trades] = i
-                                        tr_entry_price[n_trades] = t_entry_price
-                                        tr_exit_price[n_trades] = t_tp1
-                                        tr_size[n_trades] = partial_size
-                                        tr_pnl[n_trades] = _round2(add_pnl)
-                                        tr_pips[n_trades] = _round1((t_entry_price - t_tp1) / pip_size)
-                                        tr_bars[n_trades] = t_bars_held
-                                        tr_reason[n_trades] = REASON_PARTIAL_TP1
-                                        tr_bal_after[n_trades] = _round2(balance)
-                                        tr_avg_levels[n_trades] = 0
-                                        n_trades += 1
-                                        t_sl = t_entry_price - (spread * 0.5)
-
-                    if closed:
-                        break
-
-            # Close full position
-            if closed:
-                diff_points = (exit_price - t_entry_price) if t_dir == 1 else (t_entry_price - exit_price)
-                pnl_raw = diff_points * point_val * t_size
-                comm = commission_per_lot * t_size
-                net_pnl = pnl_raw - comm
-                pips = _round1(diff_points / pip_size)
-                balance += net_pnl
-
-                if net_pnl > 0.0:
-                    consecutive_wins += 1
-                    consecutive_losses = 0
-                    if consecutive_wins > max_consec_wins:
-                        max_consec_wins = consecutive_wins
-                else:
-                    consecutive_losses += 1
-                    consecutive_wins = 0
-                    if consecutive_losses > max_consec_losses:
-                        max_consec_losses = consecutive_losses
-
-                tr_dir[n_trades] = t_dir
-                tr_entry_idx[n_trades] = t_entry_idx
-                tr_exit_idx[n_trades] = i
-                tr_entry_price[n_trades] = t_entry_price
-                tr_exit_price[n_trades] = exit_price
-                tr_size[n_trades] = _round2(t_size)
-                tr_pnl[n_trades] = _round2(net_pnl)
-                tr_pips[n_trades] = pips
-                tr_bars[n_trades] = t_bars_held
-                tr_reason[n_trades] = exit_reason
-                tr_bal_after[n_trades] = _round2(balance)
-                tr_avg_levels[n_trades] = t_avg_levels
-                n_trades += 1
-
-                in_trade = False
-
-                # Risk limit updates after close
-                if day_start_balance > 0.0:
-                    day_loss_pct = ((day_start_balance - balance) / day_start_balance) * 100.0
-                    if max_daily_loss_pct > 0.0 and day_loss_pct >= max_daily_loss_pct:
-                        day_loss_locked = True
-                    day_gain_pct = ((balance - day_start_balance) / day_start_balance) * 100.0
-                    if max_daily_gain_pct > 0.0 and day_gain_pct >= max_daily_gain_pct:
-                        day_gain_locked = True
-
-                if week_start_balance > 0.0:
-                    week_loss_pct = ((week_start_balance - balance) / week_start_balance) * 100.0
-                    if max_weekly_loss_pct > 0.0 and week_loss_pct >= max_weekly_loss_pct:
-                        week_loss_locked = True
-                    week_gain_pct = ((balance - week_start_balance) / week_start_balance) * 100.0
-                    if max_weekly_gain_pct > 0.0 and week_gain_pct >= max_weekly_gain_pct:
-                        week_gain_locked = True
-
-                if month_start_balance > 0.0:
-                    month_loss_pct = ((month_start_balance - balance) / month_start_balance) * 100.0
-                    if max_monthly_loss_pct > 0.0 and month_loss_pct >= max_monthly_loss_pct:
-                        month_loss_locked = True
-                    month_gain_pct = ((balance - month_start_balance) / month_start_balance) * 100.0
-                    if max_monthly_gain_pct > 0.0 and month_gain_pct >= max_monthly_gain_pct:
-                        month_gain_locked = True
-
-                if max_account_gain_pct > 0.0 and ((balance - capital) / capital) * 100.0 >= max_account_gain_pct:
-                    account_gain_locked = True
-                if max_consecutive_wins > 0 and consecutive_wins >= max_consecutive_wins:
-                    consec_win_locked = True
-                if max_consecutive_losses > 0 and consecutive_losses >= max_consecutive_losses:
-                    consec_loss_locked = True
-
-            # Averaging (DCA / pyramiding)
-            if in_trade and avg_enabled and t_avg_levels < avg_max_levels:
-                if avg_spacing_unit == AVG_UNIT_ATR:
-                    spacing = avg_spacing_value * cur_atr
-                elif avg_spacing_unit == AVG_UNIT_PERCENT:
-                    spacing = abs(t_entry_price) * (avg_spacing_value / 100.0)
-                else:
-                    spacing = avg_spacing_value * pip_size
-                do_add = False
-                c_now = closes[i]
-                if t_dir == 1:
-                    if (avg_mode == AVG_DCA or avg_mode == AVG_BOTH) and c_now <= t_last_avg_price - spacing:
-                        do_add = True
-                    if (avg_mode == AVG_PYRAMIDING or avg_mode == AVG_BOTH) and c_now >= t_last_avg_price + spacing:
-                        do_add = True
-                else:
-                    if (avg_mode == AVG_DCA or avg_mode == AVG_BOTH) and c_now >= t_last_avg_price + spacing:
-                        do_add = True
-                    if (avg_mode == AVG_PYRAMIDING or avg_mode == AVG_BOTH) and c_now <= t_last_avg_price - spacing:
-                        do_add = True
-                if do_add:
-                    add_size = _round2(t_init_size * avg_size_multiplier)
-                    if add_size >= 0.01:
-                        old_size = t_size
-                        new_size = _round2(old_size + add_size)
-                        new_entry = (t_entry_price * old_size + c_now * add_size) / new_size
-                        t_entry_price = new_entry
-                        t_size = new_size
-                        t_avg_levels += 1
-                        t_last_avg_price = c_now
-                        if avg_recompute_stop:
-                            d_sl = abs(t_init_entry - t_init_sl)
-                            if t_dir == 1:
-                                t_sl = new_entry - d_sl
-                            else:
-                                t_sl = new_entry + d_sl
 
         # ----------------------------------------------------
         # 2. Check for new trade entry if flat
@@ -954,6 +643,322 @@ def simulate_backtest_numba(
                         t_be_activated = False
                         t_last_swap_day = d_id
                         day_trades_count += 1
+
+
+        # ----------------------------------------------------
+        # 1. Manage existing open trade
+        # ----------------------------------------------------
+        if in_trade:
+            stop_at_bar_open = t_sl
+            if t_entry_idx < i:
+                t_bars_held += 1
+
+            # Overnight swap accrual
+            if t_last_swap_day != d_id:
+                if swap_long_per_lot != 0.0 or swap_short_per_lot != 0.0:
+                    sw = (swap_long_per_lot if t_dir == 1 else swap_short_per_lot) * t_size
+                    balance += sw
+                t_last_swap_day = d_id
+
+            closed = False
+            exit_price = 0.0
+            exit_reason = 0
+
+            # Weekend exit rule
+            if close_before_weekend and weekdays[i] == 4 and hours[i] >= 20:
+                closed = True
+                exit_price = opens[i] if fast_mode else closes[i]
+                exit_reason = REASON_WEEKEND_CLOSE
+
+            # NY close rule
+            if (not closed) and close_before_ny_close and hours[i] >= 20:
+                closed = True
+                exit_price = opens[i] if fast_mode else closes[i]
+                exit_reason = REASON_NY_CLOSE
+
+            if not closed:
+                if precise_mode:
+                    o_i = opens[i]
+                    h_i = highs[i]
+                    l_i = lows[i]
+                    c_i = closes[i]
+                    if c_i >= o_i:
+                        a0, a1, a2, a3 = o_i, l_i, h_i, c_i
+                    else:
+                        a0, a1, a2, a3 = o_i, h_i, l_i, c_i
+                    n_pts = 0
+                    inv_sub = 1.0 / float(n_sub)
+                    for s_idx in range(n_sub):
+                        intra_pts[n_pts] = a0 + (a1 - a0) * (s_idx * inv_sub)
+                        n_pts += 1
+                    for s_idx in range(n_sub):
+                        intra_pts[n_pts] = a1 + (a2 - a1) * (s_idx * inv_sub)
+                        n_pts += 1
+                    for s_idx in range(n_sub):
+                        intra_pts[n_pts] = a2 + (a3 - a2) * (s_idx * inv_sub)
+                        n_pts += 1
+                    intra_pts[n_pts] = a3
+                    n_pts += 1
+                    ext_hi = o_i
+                    ext_lo = o_i
+                else:
+                    n_pts = 1
+                    # An OHLC bar does not reveal whether its high preceded its
+                    # low. Update dynamic stops only from information already
+                    # known at this open; never move a stop using the future
+                    # high and then apply it retrospectively to the same low.
+                    ext_hi = max(opens[i], highs[i-1]) if t_entry_idx < i else opens[i]
+                    ext_lo = min(opens[i], lows[i-1]) if t_entry_idx < i else opens[i]
+
+                for p_idx in range(n_pts):
+                    if precise_mode:
+                        sub_p = intra_pts[p_idx]
+                        if sub_p > ext_hi:
+                            ext_hi = sub_p
+                        if sub_p < ext_lo:
+                            ext_lo = sub_p
+                        chk_hi = sub_p
+                        chk_lo = sub_p
+                    else:
+                        chk_hi = opens[i] if fast_mode else highs[i]
+                        chk_lo = opens[i] if fast_mode else lows[i]
+
+                    if t_dir == 1:
+                        if trail_mod:
+                            if ext_hi > t_mfe:
+                                t_mfe = ext_hi
+                            new_sl = t_mfe - (trail_atr * cur_atr)
+                            if new_sl > t_sl:
+                                t_sl = new_sl
+                        if be_mod:
+                            if (not t_be_activated) and (ext_hi - t_entry_price) >= (be_atr * cur_atr):
+                                t_sl = t_entry_price + (spread * 0.5)
+                                t_be_activated = True
+                        if exit_code == EXIT_STRUCTURE_SWING and has_swing:
+                            new_sl = swing_lo[i - 1]
+                            if new_sl > t_sl and new_sl < t_entry_price:
+                                t_sl = new_sl
+                        elif exit_code == EXIT_TIME_EXIT and t_bars_held >= max_bars:
+                            closed = True
+                            exit_price = closes[i]
+                            exit_reason = REASON_TIME_EXIT
+
+                        if not closed:
+                            if chk_lo <= t_sl:
+                                closed = True
+                                exit_price = (min(opens[i],t_sl) if not precise_mode else opens[i] if opens[i] < stop_at_bar_open else t_sl) - slippage
+                                exit_reason = REASON_STOP_LOSS
+                            elif chk_hi >= t_tp:
+                                if exit_code == EXIT_PARTIAL_TP and (not t_partial_done) and (not t_tp1_hit):
+                                    tp1_ref = t_tp1 if t_has_tp1 else t_tp
+                                    if ext_hi >= tp1_ref and ext_hi < t_tp:
+                                        t_tp1_hit = True
+                                        closed = False
+                                    elif ext_hi >= t_tp:
+                                        closed = True
+                                        exit_price = t_tp
+                                        exit_reason = REASON_TAKE_PROFIT
+                                elif exit_code == EXIT_PARTIAL_TP and t_partial_done:
+                                    if ext_hi >= t_tp:
+                                        closed = True
+                                        exit_price = t_tp
+                                        exit_reason = REASON_TAKE_PROFIT
+                                else:
+                                    closed = True
+                                    exit_price = t_tp
+                                    exit_reason = REASON_TAKE_PROFIT
+
+                            if exit_code == EXIT_PARTIAL_TP and (not t_partial_done) and t_has_tp1:
+                                if ext_hi >= t_tp1:
+                                    partial_size = _round2(t_size * (partial_pct / 100.0))
+                                    if partial_size >= 0.01:
+                                        add_pnl = (t_tp1 - t_entry_price) * point_val * partial_size - commission_per_lot * partial_size
+                                        balance += add_pnl
+                                        t_size = _round2(t_size - partial_size)
+                                        t_partial_done = True
+                                        tr_dir[n_trades] = 1
+                                        tr_entry_idx[n_trades] = t_entry_idx
+                                        tr_exit_idx[n_trades] = i
+                                        tr_entry_price[n_trades] = t_entry_price
+                                        tr_exit_price[n_trades] = t_tp1
+                                        tr_size[n_trades] = partial_size
+                                        tr_pnl[n_trades] = _round2(add_pnl)
+                                        tr_pips[n_trades] = _round1((t_tp1 - t_entry_price) / pip_size)
+                                        tr_bars[n_trades] = t_bars_held
+                                        tr_reason[n_trades] = REASON_PARTIAL_TP1
+                                        tr_bal_after[n_trades] = _round2(balance)
+                                        tr_avg_levels[n_trades] = 0
+                                        n_trades += 1
+                                        t_sl = t_entry_price + (spread * 0.5)
+                    else:
+                        # SELL
+                        if trail_mod:
+                            if ext_lo < t_mfe:
+                                t_mfe = ext_lo
+                            new_sl = t_mfe + (trail_atr * cur_atr)
+                            if new_sl < t_sl:
+                                t_sl = new_sl
+                        if be_mod:
+                            if (not t_be_activated) and (t_entry_price - ext_lo) >= (be_atr * cur_atr):
+                                t_sl = t_entry_price - (spread * 0.5)
+                                t_be_activated = True
+                        if exit_code == EXIT_STRUCTURE_SWING and has_swing:
+                            new_sl = swing_hi[i - 1]
+                            if new_sl < t_sl and new_sl > t_entry_price:
+                                t_sl = new_sl
+                        elif exit_code == EXIT_TIME_EXIT and t_bars_held >= max_bars:
+                            closed = True
+                            exit_price = closes[i]
+                            exit_reason = REASON_TIME_EXIT
+
+                        if not closed:
+                            if chk_hi >= t_sl:
+                                closed = True
+                                exit_price = (max(opens[i],t_sl) if not precise_mode else opens[i] if opens[i] > stop_at_bar_open else t_sl) + slippage
+                                exit_reason = REASON_STOP_LOSS
+                            elif chk_lo <= t_tp:
+                                if exit_code == EXIT_PARTIAL_TP and (not t_partial_done):
+                                    if t_has_tp1 and ext_lo <= t_tp1 and ext_lo > t_tp:
+                                        t_tp1_hit = True
+                                    elif ext_lo <= t_tp:
+                                        closed = True
+                                        exit_price = t_tp
+                                        exit_reason = REASON_TAKE_PROFIT
+                                else:
+                                    closed = True
+                                    exit_price = t_tp
+                                    exit_reason = REASON_TAKE_PROFIT
+
+                            if exit_code == EXIT_PARTIAL_TP and (not t_partial_done) and t_has_tp1:
+                                if ext_lo <= t_tp1:
+                                    partial_size = _round2(t_size * (partial_pct / 100.0))
+                                    if partial_size >= 0.01:
+                                        add_pnl = (t_entry_price - t_tp1) * point_val * partial_size - commission_per_lot * partial_size
+                                        balance += add_pnl
+                                        t_size = _round2(t_size - partial_size)
+                                        t_partial_done = True
+                                        tr_dir[n_trades] = -1
+                                        tr_entry_idx[n_trades] = t_entry_idx
+                                        tr_exit_idx[n_trades] = i
+                                        tr_entry_price[n_trades] = t_entry_price
+                                        tr_exit_price[n_trades] = t_tp1
+                                        tr_size[n_trades] = partial_size
+                                        tr_pnl[n_trades] = _round2(add_pnl)
+                                        tr_pips[n_trades] = _round1((t_entry_price - t_tp1) / pip_size)
+                                        tr_bars[n_trades] = t_bars_held
+                                        tr_reason[n_trades] = REASON_PARTIAL_TP1
+                                        tr_bal_after[n_trades] = _round2(balance)
+                                        tr_avg_levels[n_trades] = 0
+                                        n_trades += 1
+                                        t_sl = t_entry_price - (spread * 0.5)
+
+                    if closed:
+                        break
+
+            # Close full position
+            if closed:
+                diff_points = (exit_price - t_entry_price) if t_dir == 1 else (t_entry_price - exit_price)
+                pnl_raw = diff_points * point_val * t_size
+                comm = commission_per_lot * t_size
+                net_pnl = pnl_raw - comm
+                pips = _round1(diff_points / pip_size)
+                balance += net_pnl
+
+                if net_pnl > 0.0:
+                    consecutive_wins += 1
+                    consecutive_losses = 0
+                    if consecutive_wins > max_consec_wins:
+                        max_consec_wins = consecutive_wins
+                else:
+                    consecutive_losses += 1
+                    consecutive_wins = 0
+                    if consecutive_losses > max_consec_losses:
+                        max_consec_losses = consecutive_losses
+
+                tr_dir[n_trades] = t_dir
+                tr_entry_idx[n_trades] = t_entry_idx
+                tr_exit_idx[n_trades] = i
+                tr_entry_price[n_trades] = t_entry_price
+                tr_exit_price[n_trades] = exit_price
+                tr_size[n_trades] = _round2(t_size)
+                tr_pnl[n_trades] = _round2(net_pnl)
+                tr_pips[n_trades] = pips
+                tr_bars[n_trades] = t_bars_held
+                tr_reason[n_trades] = exit_reason
+                tr_bal_after[n_trades] = _round2(balance)
+                tr_avg_levels[n_trades] = t_avg_levels
+                n_trades += 1
+
+                in_trade = False
+
+                # Risk limit updates after close
+                if day_start_balance > 0.0:
+                    day_loss_pct = ((day_start_balance - balance) / day_start_balance) * 100.0
+                    if max_daily_loss_pct > 0.0 and day_loss_pct >= max_daily_loss_pct:
+                        day_loss_locked = True
+                    day_gain_pct = ((balance - day_start_balance) / day_start_balance) * 100.0
+                    if max_daily_gain_pct > 0.0 and day_gain_pct >= max_daily_gain_pct:
+                        day_gain_locked = True
+
+                if week_start_balance > 0.0:
+                    week_loss_pct = ((week_start_balance - balance) / week_start_balance) * 100.0
+                    if max_weekly_loss_pct > 0.0 and week_loss_pct >= max_weekly_loss_pct:
+                        week_loss_locked = True
+                    week_gain_pct = ((balance - week_start_balance) / week_start_balance) * 100.0
+                    if max_weekly_gain_pct > 0.0 and week_gain_pct >= max_weekly_gain_pct:
+                        week_gain_locked = True
+
+                if month_start_balance > 0.0:
+                    month_loss_pct = ((month_start_balance - balance) / month_start_balance) * 100.0
+                    if max_monthly_loss_pct > 0.0 and month_loss_pct >= max_monthly_loss_pct:
+                        month_loss_locked = True
+                    month_gain_pct = ((balance - month_start_balance) / month_start_balance) * 100.0
+                    if max_monthly_gain_pct > 0.0 and month_gain_pct >= max_monthly_gain_pct:
+                        month_gain_locked = True
+
+                if max_account_gain_pct > 0.0 and ((balance - capital) / capital) * 100.0 >= max_account_gain_pct:
+                    account_gain_locked = True
+                if max_consecutive_wins > 0 and consecutive_wins >= max_consecutive_wins:
+                    consec_win_locked = True
+                if max_consecutive_losses > 0 and consecutive_losses >= max_consecutive_losses:
+                    consec_loss_locked = True
+
+            # Averaging (DCA / pyramiding)
+            if in_trade and avg_enabled and t_avg_levels < avg_max_levels:
+                if avg_spacing_unit == AVG_UNIT_ATR:
+                    spacing = avg_spacing_value * cur_atr
+                elif avg_spacing_unit == AVG_UNIT_PERCENT:
+                    spacing = abs(t_entry_price) * (avg_spacing_value / 100.0)
+                else:
+                    spacing = avg_spacing_value * pip_size
+                do_add = False
+                c_now = closes[i]
+                if t_dir == 1:
+                    if (avg_mode == AVG_DCA or avg_mode == AVG_BOTH) and c_now <= t_last_avg_price - spacing:
+                        do_add = True
+                    if (avg_mode == AVG_PYRAMIDING or avg_mode == AVG_BOTH) and c_now >= t_last_avg_price + spacing:
+                        do_add = True
+                else:
+                    if (avg_mode == AVG_DCA or avg_mode == AVG_BOTH) and c_now >= t_last_avg_price + spacing:
+                        do_add = True
+                    if (avg_mode == AVG_PYRAMIDING or avg_mode == AVG_BOTH) and c_now <= t_last_avg_price - spacing:
+                        do_add = True
+                if do_add:
+                    add_size = _round2(t_init_size * avg_size_multiplier)
+                    if add_size >= 0.01:
+                        old_size = t_size
+                        new_size = _round2(old_size + add_size)
+                        new_entry = (t_entry_price * old_size + c_now * add_size) / new_size
+                        t_entry_price = new_entry
+                        t_size = new_size
+                        t_avg_levels += 1
+                        t_last_avg_price = c_now
+                        if avg_recompute_stop:
+                            d_sl = abs(t_init_entry - t_init_sl)
+                            if t_dir == 1:
+                                t_sl = new_entry - d_sl
+                            else:
+                                t_sl = new_entry + d_sl
 
         # ----------------------------------------------------
         # 3. Track Drawdown and Equity

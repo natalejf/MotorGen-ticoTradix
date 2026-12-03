@@ -1304,7 +1304,7 @@ function renderEquityCurveChart(curve) {
   const ctx = document.getElementById('equity-chart-canvas').getContext('2d');
   if (equityChartInstance) equityChartInstance.destroy();
 
-  const labels = curve.map(c => c.time.split(' ')[0]);
+  const labels = curve.map(c => c.time);
   const dataEquity = curve.map(c => c.equity);
   const dataBalance = curve.map(c => c.balance);
 
@@ -1321,7 +1321,7 @@ function renderEquityCurveChart(curve) {
           borderWidth: 2,
           pointRadius: 0,
           fill: true,
-          tension: 0.1
+          tension: 0
         },
         {
           label: 'Balance (USD)',

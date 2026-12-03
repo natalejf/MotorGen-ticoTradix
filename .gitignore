@@ -28,3 +28,8 @@ data/cloud/
 data/cloud-preview/
 reports/RocketMathHarness.cs
 reports/RocketMathHarness.exe
+reports/veracity_2026-12-03/*.parquet
+reports/veracity_2026-12-03/*.csv
+reports/veracity_2026-12-03/progress.json
+reports/veracity_2026-12-03/generation_v2/
+reports/veracity_2026-12-03/generation_final/

@@ -566,6 +566,19 @@ class Backtester:
             bool(getattr(strategy, "avg_recompute_stop", False)),
         )
 
+        # Preserve extrema when reducing chart payload. Statistics below use the
+        # full numerical curve, independently of presentation sampling.
+        chart_indices = {0, len(eq_idx)-1}
+        stride = max(1, len(eq_idx)//250)
+        for start in range(0,len(eq_idx),stride):
+            end=min(len(eq_idx),start+stride)
+            chart_indices.update((start,end-1,start+int(np.argmin(eq_vals[start:end])),
+                                  start+int(np.argmax(eq_vals[start:end]))))
+        # Keep the actual peak/valley pairs responsible for both DD metrics.
+        running_peak=np.maximum.accumulate(eq_vals)
+        for valley in (int(np.argmin(dd_vals)),int(np.argmax(running_peak-eq_vals))):
+            chart_indices.update((valley,int(np.argmax(eq_vals[:valley+1]))))
+        chart_indices=sorted(chart_indices)
         # Reconstruct output lists (skipped in lightweight mode for max speed)
         total_trades = len(tr_pnl)
         if lightweight:
@@ -579,14 +592,14 @@ class Backtester:
                     "equity": round(float(eq_vals[k]), 2),
                     "balance": round(float(bal_vals[k]), 2),
                 }
-                for k in range(len(eq_idx))
+                for k in chart_indices
             ]
             drawdown_curve = [
                 {
                     "time": time_strs[int(eq_idx[k])],
                     "drawdown_pct": round(float(dd_vals[k]), 2),
                 }
-                for k in range(len(eq_idx))
+                for k in chart_indices
             ]
             sym_str = str(strategy.symbol)
             trades = []
@@ -633,24 +646,20 @@ class Backtester:
             total_return_pct = (total_return_usd / capital) * 100.0
             cagr = ((balance / capital) ** (1.0 / max(years, 0.1)) - 1.0) * 100.0 if balance > 0 else -100.0
 
-            if len(eq_vals) > 6:
-                eq_prev = eq_vals[:-1]
-                valid_mask = eq_prev != 0.0
-                if np.any(valid_mask):
-                    daily_returns = (eq_vals[1:][valid_mask] - eq_prev[valid_mask]) / eq_prev[valid_mask]
-                else:
-                    daily_returns = np.empty(0, dtype=np.float64)
-            else:
-                daily_returns = np.empty(0, dtype=np.float64)
+            equity_days=day_ids[eq_idx]
+            daily_last=np.r_[np.flatnonzero(equity_days[:-1]!=equity_days[1:]),len(eq_vals)-1]
+            daily_equity=eq_vals[daily_last]
+            previous=np.r_[capital,daily_equity[:-1]]
+            valid=previous>0
+            daily_returns=(daily_equity[valid]-previous[valid])/previous[valid]
 
             if len(daily_returns) > 5:
                 ret_std = float(np.std(daily_returns, ddof=1))
                 if ret_std > 0:
                     ret_mean = float(np.mean(daily_returns))
-                    sharpe = float((ret_mean / ret_std) * np.sqrt(252 * (n / max(years * 252, 1) if n > 0 else 252)))
-                    neg_returns = daily_returns[daily_returns < 0]
-                    downside_std = float(np.std(neg_returns, ddof=1)) if len(neg_returns) > 2 else ret_std
-                    sortino = float((ret_mean / max(downside_std, 1e-6)) * np.sqrt(252))
+                    sharpe = float((ret_mean / ret_std) * np.sqrt(252))
+                    downside = float(np.sqrt(np.mean(np.minimum(daily_returns,0)**2)))
+                    sortino = float(ret_mean/downside*np.sqrt(252)) if downside>0 else 0.0
                 else:
                     sharpe = 0.0
                     sortino = 0.0
@@ -723,7 +732,13 @@ class Backtester:
             return dict(first_bar=str(frame.index[0]),last_bar=str(frame.index[-1]),bars=len(frame),
                 source=frame.attrs.get('data_source',strategy.data_source),revision=dataset.get('revision'),
                 source_files=dataset.get('timeframes',{}),timezone=str(frame.index.tz) if frame.index.tz is not None else 'unspecified')
-        audit=dict(version=1,scope='main_backtest',timing='bar_close_next_open',data=scope(df),higher_timeframe_data=scope(htf_df),
+        audit=dict(version=2,scope='main_backtest',timing='bar_close_next_open',data=scope(df),higher_timeframe_data=scope(htf_df),
+            metrics_method='daily_close_equity_252',execution_model_version=2,
+            drawdown_basis='bar_close_mark_to_market',execution_fidelity='ohlc_approximation',
+            ohlc_dynamic_stops='update_at_open_from_completed_bars',
+            chart_sampling='per_bucket_equity_extrema',full_equity_observations=len(eq_vals),chart_observations=len(equity_curve),
+            model_limitations=['OHLC does not establish the actual intrabar price path','Synthetic paths are not real ticks',
+                               'OHLC trailing and breakeven ordering is approximate; broker execution is not certified'],
             effective_costs=dict(spread_price=float(spread),slippage_price=float(slippage),pip_size=float(pip_size),point_value=float(point_val)),
             backtest_settings=dict(initial_deposit=float(capital),custom_spread_pips=custom_spread_pips,
                 custom_slippage_pips=custom_slippage_pips,commission_per_lot=commission_per_lot,

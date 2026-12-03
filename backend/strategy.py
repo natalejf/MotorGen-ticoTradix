@@ -436,6 +436,17 @@ class Strategy:
             "ATR_SMOOTHED": f"Stop Loss a {self.sl_smooth_mult}×ATR suavizado(14,50) y Take Profit a {self.tp_smooth_mult}×ATR suavizado."
         }
         exit_desc = exit_desc_map.get(self.exit_mode, f"Modo de salida: {self.exit_mode}")
+        if self.fixed_rr > 0:
+            exit_desc += f" El TP se recalcula a {self.fixed_rr} veces la distancia del SL."
+        if self.reward_risk_ratio > 0:
+            exit_desc += f" La distancia final del TP será al menos {self.reward_risk_ratio} veces la del SL."
+        if self.modifier_trailing:
+            exit_desc += f" Modificador trailing activo: {self.trail_atr}×ATR."
+        if self.modifier_breakeven:
+            exit_desc += f" Modificador breakeven activo desde {self.be_atr}×ATR."
+        sizing_desc = (f"Tamaño fijo: {self.fixed_lot} lotes" if self.sizing_mode=='FIXED_LOT' else
+                       f"Riesgo fijo: USD {self.fixed_cash_risk} × {self.risk_multiplier}" if self.sizing_mode=='FIXED_CASH' else
+                       f"Riesgo por operación: {self.risk_per_trade_pct}% del balance × {self.risk_multiplier} (Modelo: {self.sizing_mode})")
 
         session_map = {
             "ALL": "Operativa continua 24 horas (sin restricción horaria)",
@@ -457,7 +468,7 @@ class Strategy:
             "exit_rules": exit_desc,
             "session": session_desc,
             "risk_rules": [r for r in [
-                f"Riesgo por operación: {self.risk_per_trade_pct}% del balance (Modelo: {self.sizing_mode})",
+                sizing_desc,
                 (f"Pérdida máxima diaria permitida: {self.max_daily_loss_pct}%{pf_tag}" if self.max_daily_loss_pct>0 else None),
                 (f"Pérdida máxima semanal permitida: {self.max_weekly_loss_pct}%" if self.max_weekly_loss_pct>0 else None),
                 (f"Pérdida máxima mensual permitida: {self.max_monthly_loss_pct}%" if self.max_monthly_loss_pct>0 else None),
