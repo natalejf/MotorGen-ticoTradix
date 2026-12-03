@@ -8,7 +8,7 @@ window.explorationConfigError = config => {
   if (!config.timeframes?.length || config.timeframes.some(tf => !TIMEFRAMES.includes(tf))) return 'Selecciona una temporalidad válida.';
   const minimum=Number(config.min_indicators_per_strategy??2),maximum=Number(config.max_indicators_per_strategy??5);
   if (!(minimum>=2 && minimum<=maximum && maximum<=5)) return 'Elige un rango de 2 a 5 indicadores.';
-  if ((config.enabled_indicators?.length||0)<minimum) return 'Marca suficientes indicadores para el mínimo elegido.';
+  if (!config.enabled_indicators?.length) return 'Marca al menos un indicador; puedes combinar varios períodos del mismo.';
   if (config.start_date && config.end_date && config.start_date > config.end_date) return 'La fecha inicial debe ser anterior o igual a la final.';
   return '';
 };

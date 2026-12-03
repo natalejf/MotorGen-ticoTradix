@@ -121,7 +121,7 @@
             <div id="engine-status-badge" class="tn-badge text-[#a0a0ab] flex items-center">
               <span class="inline-block w-2 h-2 rounded-full bg-[#71717a] mr-2"></span> LISTO
             </div>
-            <button id="btn-random-mix-all" class="btn-secondary text-xs py-1.5 px-3 hover:border-white" title="Mezcla 2–5 indicadores; conserva Mercado, ATR y Estructura; varía las demás opciones">
+            <button id="btn-random-mix-all" class="btn-secondary text-xs py-1.5 px-3 hover:border-white" title="Selecciona 1–2 indicadores por categoría; conserva Mercado, ATR y Estructura; varía las demás opciones">
               <span>🎲</span> Mezcla Aleatoria
             </button>
             <button id="btn-update-data" class="btn-secondary text-xs py-1.5 px-3">
@@ -406,17 +406,17 @@
                 <div class="p-3 bg-[#0d0d12] border border-[#20202a] rounded-lg flex items-center justify-between">
                   <div>
                     <span class="text-xs font-semibold text-white block">Sinergia Multi-Indicador</span>
-                    <span class="text-[11px] text-[#a0a0ab]">Combina múltiples indicadores distintos por estrategia</span>
+                    <span class="text-[11px] text-[#a0a0ab]">Cada algoritmo usa 2–5 configuraciones; se puede repetir un indicador con distintos períodos.</span>
                   </div>
                   <span class="tn-badge tn-badge-white text-[10px]">COMBINATORIA</span>
                 </div>
                 <div class="flex items-center gap-4 p-3 bg-[#0d0d12] border border-[#20202a] rounded-lg">
                   <div class="flex-1">
-                    <label class="block text-[11px] text-[#a0a0ab] mb-1">Mín. Indicadores</label>
+                    <label class="block text-[11px] text-[#a0a0ab] mb-1">Mín. configuraciones por algoritmo</label>
                     <input type="number" id="input-min-indicators" class="tn-input num-tabular text-xs" value="2" min="2" max="5">
                   </div>
                   <div class="flex-1">
-                    <label class="block text-[11px] text-[#a0a0ab] mb-1">Máx. Indicadores Combinados</label>
+                    <label class="block text-[11px] text-[#a0a0ab] mb-1">Máx. configuraciones por algoritmo</label>
                     <input type="number" id="input-max-indicators" class="tn-input num-tabular text-xs font-bold text-white" value="5" min="2" max="5">
                   </div>
                 </div>
@@ -505,14 +505,14 @@
   <h3 class="text-xs font-bold text-white mb-2">Operadores de las reglas</h3>
   <p class="text-xs text-[#a0a0ab] mb-3">El motor combina los operadores marcados con indicadores compatibles. Sin selección personalizada conserva la lógica original.</p>
   <label class="text-xs text-white"><input type="checkbox" id="custom-operators"> Elegir operadores para esta exploración</label>
-  <div id="rule-operators" class="flex flex-wrap gap-3 mt-3"></div><p class="text-xs text-[#71717a] mt-2">Usar solo igualdad suele producir pocas señales. La mezcla aleatoria respeta los operadores elegidos.</p>
+  <p class="text-xs text-[#a0a0ab] mt-2">La mezcla marca 1–2 indicadores de cada categoría. Este pool no está limitado a cinco; el mínimo/máximo se aplica a las configuraciones usadas en cada algoritmo.</p><div id="rule-operators" class="flex flex-wrap gap-3 mt-3"></div><p class="text-xs text-[#71717a] mt-2">Usar solo igualdad suele producir pocas señales. La mezcla aleatoria respeta los operadores elegidos.</p>
   <button type="button" id="audit-indicators" class="btn-secondary text-xs mt-4">Comprobar indicadores y reglas</button>
   <div id="indicator-audit-result" class="text-xs text-[#a0a0ab] mt-3" role="status"></div>
 </div>
 <div id="indicators-container" class="space-y-6"></div>
               <div class="mt-6 p-4 rounded-lg bg-[#14141a] border border-[#262632] flex items-center justify-between">
                 <div>
-                  <div class="text-[10px] text-[#71717a] uppercase font-bold tracking-wider">Espacio de Combinaciones con Indicadores Marcados</div>
+                  <div class="text-[10px] text-[#71717a] uppercase font-bold tracking-wider">Pool de indicadores disponibles · estimación de variantes</div>
                   <div class="flex items-baseline gap-2">
                     <span id="combinations-counter" class="text-2xl font-mono font-bold text-white">--</span>
                     <span class="text-xs text-[#a0a0ab]">espacio teórico; no son tareas pendientes</span>
@@ -2159,9 +2159,9 @@
 
   <!-- APPLICATION SCRIPT -->
   <script src="online-preview.js?v=1.8.0"></script>
-  <script src="random-mix.js?v=2.6.0"></script>
-  <script src="app.js?v=2.6.0"></script>
-  <script src="workspace.js?v=2.6.1"></script>
+  <script src="random-mix.js?v=2.6.2"></script>
+  <script src="app.js?v=2.6.2"></script>
+  <script src="workspace.js?v=2.6.2"></script>
   <script src="position-sizing.js?v=1.0.0"></script>
   <script src="copy-trading.js?v=2.7.0"></script>
   <script src="proppass-view.js?v=2.5.3"></script>

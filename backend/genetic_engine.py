@@ -15,6 +15,7 @@ Implements:
 
 import math
 import copy
+import json
 import time
 import random
 import threading
@@ -615,13 +616,65 @@ class GeneticEngine:
             op = cross_op(is_buy, rng)
             return Condition(ind_u, p, op, "value", target_value=0.0)
 
-        if ind_u == "ATR":
+        if ind_u in ("ATR","STDDEV"):
             p = {"period": int(prange("period", 14))}
             return Condition(ind_u, p, "GREATER_THAN", "value", target_value=0.0)
 
-        # Fallback
-        p = {"period": 14}
-        return Condition("RSI", p, "GREATER_THAN" if is_buy else "LESS_THAN", "value", target_value=50.0)
+        raise ValueError(f'Indicador no soportado para generación: {ind_u}')
+
+    @staticmethod
+    def _instance_key(condition):
+        return (condition.indicator,json.dumps(condition.params,sort_keys=True))
+
+    def indicator_instances(self,enabled,count,rng,seeds=(),minimum=None):
+        """Any indicator can repeat with different parameters; identical instances are merged."""
+        pool={}
+        for original in seeds:
+            if original.indicator not in enabled:continue
+            condition=copy.deepcopy(original)
+            for key,cfg in (self.param_ranges or {}).get(condition.indicator,{}).items():
+                if key in condition.params and isinstance(cfg,dict) and ('values' in cfg or 'from' in cfg):
+                    allowed=range_values(cfg)
+                    if allowed and condition.params[key] not in allowed:
+                        condition.params[key]=min(allowed,key=lambda v:abs(float(v)-float(condition.params[key]))) if isinstance(condition.params[key],(int,float)) else rng.choice(allowed)
+            pool.setdefault(self._instance_key(condition),condition)
+        if len(pool)>count:pool=dict(rng.sample(list(pool.items()),count))
+        for _ in range(256):
+            if len(pool)>=count:break
+            condition=self.create_random_condition(enabled,True,rng)
+            pool.setdefault(self._instance_key(condition),condition)
+        required=count if minimum is None else minimum
+        if len(pool)<required:
+            raise ValueError(f'No hay {required} configuraciones distintas disponibles. Amplía los períodos/rangos o marca más indicadores.')
+        return list(pool.values())
+
+    def conditions_from_instances(self,pool,is_buy,rng,previous=()):
+        existing={self._instance_key(c):c for c in previous}
+        result=[]
+        for instance in pool:
+            key=self._instance_key(instance)
+            condition=copy.deepcopy(existing[key]) if key in existing else self.create_random_condition([instance.indicator],is_buy,rng)
+            condition.params=copy.deepcopy(instance.params)
+            variants=sorted((c for c in pool if c.indicator==condition.indicator),key=lambda c:c.params.get('period',14))
+            if condition.indicator in ('ATR','STDDEV') and len(variants)>1 and key==self._instance_key(variants[0]):
+                condition.target_type='indicator';condition.target_indicator=condition.indicator
+                condition.target_params=copy.deepcopy(variants[-1].params)
+            if condition.target_type=='indicator' and condition.target_indicator!='PRICE':
+                partners=[c for c in pool if c.indicator==condition.target_indicator and self._instance_key(c)!=key]
+                if partners:condition.target_params=copy.deepcopy(rng.choice(partners).params)
+                else:condition.target_indicator='PRICE';condition.target_params={}
+            result.append(condition)
+        return result
+
+    def repair_indicator_instances(self,strategy,enabled,minimum,maximum,rng=None):
+        rng=rng or random
+        seeds=strategy.buy_conditions+strategy.sell_conditions
+        count=max(minimum,min(maximum,len({self._instance_key(c) for c in seeds})))
+        pool=self.indicator_instances(enabled,count,rng,seeds,minimum=minimum)
+        for side,is_buy in [('buy_conditions',True),('sell_conditions',False)]:
+            previous=getattr(strategy,side)
+            if previous:setattr(strategy,side,self.conditions_from_instances(pool,is_buy,rng,previous))
+        return strategy
 
     def create_random_strategy(
         self,
@@ -647,19 +700,13 @@ class GeneticEngine:
         risk_rules = risk_rules or {}
 
         avail_inds = list(enabled_indicators) if enabled_indicators else ["EMA", "RSI", "MACD", "ATR"]
-        upper=min(5,max_indicators,len(avail_inds))
+        upper=min(5,max_indicators)
         lower=min(min_indicators,upper)
-        num_conds = rng.randint(lower, upper)
-
-        if len(avail_inds) >= num_conds:
-            chosen_buy = rng.sample(avail_inds, num_conds)
-            chosen_sell = list(chosen_buy)
-        else:
-            chosen_buy = [rng.choice(avail_inds) for _ in range(num_conds)]
-            chosen_sell = [rng.choice(avail_inds) for _ in range(num_conds)]
-
-        buy_conds = [self.create_random_condition([ind], is_buy=True, rng=rng) for ind in chosen_buy]
-        sell_conds = [self.create_random_condition([ind], is_buy=False, rng=rng) for ind in chosen_sell]
+        instances=self.indicator_instances(avail_inds,upper,rng,minimum=lower)
+        num_conds=rng.randint(lower,len(instances))
+        instances=rng.sample(instances,num_conds)
+        buy_conds=self.conditions_from_instances(instances,True,rng)
+        sell_conds=self.conditions_from_instances(instances,False,rng)
 
         entry_type = rng.choice(enabled_entry_types) if enabled_entry_types else "MARKET"
         exit_mode = rng.choice(enabled_exit_modes) if enabled_exit_modes else "ATR_CLASSIC"
@@ -1209,6 +1256,7 @@ class GeneticEngine:
                 "audit": getattr(res,"audit",{}),
                 "rules_desc": individual.to_human_description(),
                 "indicators_used": individual.get_used_indicators(),
+                "indicator_instances": [dict(indicator=c.indicator,params=copy.deepcopy(c.params)) for c in {self._instance_key(c):c for c in individual.buy_conditions+individual.sell_conditions}.values()],
                 "signature": sig,
                 "perf_sig": perf_sig,
                 "passed_filters": True
@@ -1870,18 +1918,7 @@ class GeneticEngine:
                         child = self.crossover(parent_a, parent_b, generation=gen + 1)
                         if random.random() < self.mutation_rate:
                             child = self.mutate(child, enabled_indicators, enabled_entry_types, enabled_exit_modes)
-                        # Crossing two short parents must still respect the requested rule count.
-                        for side in ('buy_conditions','sell_conditions'):
-                            conditions=getattr(child,side)
-                            if not conditions:
-                                continue
-                            unique={condition.indicator:condition for condition in conditions}
-                            conditions=list(unique.values())[:max_inds]
-                            available=[name for name in enabled_indicators if name not in unique]
-                            while len(conditions)<min_inds and available:
-                                name=random.choice(available);available.remove(name)
-                                conditions.append(self.create_random_condition([name],is_buy=side=='buy_conditions'))
-                            setattr(child,side,conditions)
+                        self.repair_indicator_instances(child,enabled_indicators,min_inds,max_inds)
                         isl_next.append(child)
 
                     next_islands.append(isl_next)

@@ -1,4 +1,4 @@
-/* Compact random sampling without the bias of Array.sort(Math.random). */
+/* Broad indicator pool; per-algorithm instance limits belong to the generator. */
 (function(root){
   function shuffle(values,rng=Math.random){
     const result=[...values];
@@ -8,12 +8,7 @@
   function indicators(catalog,rng=Math.random){
     const families={};
     for(const [key,meta] of Object.entries(catalog))(families[meta.family]??=[]).push(key);
-    const groups=shuffle(Object.values(families),rng);
-    const count=Math.min(Object.keys(catalog).length,2+Math.floor(rng()*4));
-    const selected=groups.slice(0,count).map(keys=>keys[Math.floor(rng()*keys.length)]);
-    const remaining=shuffle(Object.keys(catalog).filter(key=>!selected.includes(key)),rng);
-    while(selected.length<count)selected.push(remaining.shift());
-    return selected;
+    return shuffle(Object.values(families),rng).flatMap(keys=>shuffle(keys,rng).slice(0,Math.min(keys.length,1+Math.floor(rng()*2))));
   }
   function orders(rng=Math.random){
     return {entries:['entry-market',...['entry-limit','entry-stop'].filter(()=>rng()<0.5)],

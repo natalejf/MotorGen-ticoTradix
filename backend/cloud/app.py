@@ -363,6 +363,9 @@ def create_app(settings:Settings):
     @app.get('/trade-ledger.js')
     def trade_script():return FileResponse(FRONTEND/'trade-ledger.js',media_type='text/javascript')
 
+    @app.get('/random-mix.js')
+    def random_mix_script():return FileResponse(FRONTEND/'random-mix.js',media_type='text/javascript')
+
     @app.get('/cloud.js')
     def script():return FileResponse(FRONTEND/'cloud.js',media_type='text/javascript')
 

@@ -10,8 +10,8 @@ def normalize_config(config):
     maximum=int(value.get('max_indicators_per_strategy',5))
     if not 2<=minimum<=maximum<=5:
         raise ValueError('Elige entre 2 y 5 indicadores por algoritmo, con mínimo menor o igual al máximo.')
-    if 'enabled_indicators' in value and len(set(value['enabled_indicators']))<minimum:
-        raise ValueError('Marca suficientes indicadores para el mínimo elegido.')
+    if 'enabled_indicators' in value and not value['enabled_indicators']:
+        raise ValueError('Marca al menos un indicador; puedes combinar varios períodos del mismo.')
     value.pop('use_macro',None);value.pop('macro_series',None)
     for field in ACCOUNT_LIMITS: value[field]=0.
     if value.get('prop_firm_filter',False):

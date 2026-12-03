@@ -139,3 +139,18 @@ referencias. La biblioteca mantiene acceso al historial aunque el candidato salg
 del Top N. Es necesario respaldar también el volumen de datos privados del servidor.
 La comprobación contra ejecuciones reales requiere contrastar señales y fills en la
 cuenta demo de cada plataforma; estas fichas documentan la simulación.
+
+
+### 4. Pool de indicadores y configuraciones por algoritmo
+
+La mezcla del panel selecciona uno o dos indicadores de cada categoría compatible;
+puede marcar más de cinco. Los límites mínimo/máximo (2–5) se aplican a las
+configuraciones de indicadores de las reglas de cada algoritmo, no a los checks
+del panel. Mezclar no modifica esos límites elegidos por el usuario.
+
+Cualquier indicador parametrizable puede aparecer varias veces con períodos u otros
+parámetros distintos. Cada configuración se conserva al cruzar o mutar algoritmos;
+no se agrupan por nombre. Los rangos editados siguen limitando los valores válidos.
+Si no existen suficientes variantes para el mínimo, se informa el problema en vez
+de inventar parámetros. Un indicador sin parámetros no se duplica artificialmente.
+Los parámetros de gestión de salidas se configuran en su sección correspondiente.

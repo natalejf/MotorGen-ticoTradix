@@ -417,8 +417,6 @@ function selectRandomIndicators() {
     state.enabledIndicators[key]=selected.has(key);
     const checkbox=document.getElementById(`ind-${key}`);if(checkbox)checkbox.checked=selected.has(key);
   });
-  document.getElementById('input-min-indicators').value='2';
-  document.getElementById('input-max-indicators').value=String(Math.min(5,selected.size));
   updateCombinationsCounter();
 }
 
@@ -1136,6 +1134,7 @@ function renderCandidates() {
           <span class="tn-badge text-[10px] text-[#a0a0ab]">${s.exit_mode.replace('_', ' ')}</span>
         </div>
 
+        ${cand.indicator_instances?.length ? `<div class="text-[10px] text-[#a0a0ab] mb-2">Configuraciones: ${cand.indicator_instances.map(instance=>escapeWorkspaceText(instance.indicator+'('+Object.values(instance.params).join(', ')+')')).join(' · ')}</div>` : ''}
         <!-- Prominent Initial Capital & Net Profit Box -->
         <div class="p-2.5 rounded bg-[#09090c] border border-[#22222a] flex items-center justify-between my-2">
           <div>

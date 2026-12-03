@@ -134,9 +134,9 @@ def test_login_rate_limit_persists(cloud):
 
 def test_generation_validation_and_persistent_enqueue(cloud):
     app,users,settings=cloud;client=session(app)
-    assert client.post('/api/cloud/generation',json={'config':{'enabled_indicators':['RSI']}}).status_code==422
+    assert client.post('/api/cloud/generation',json={'config':{'enabled_indicators':[]}}).status_code==422
     assert client.post('/api/cloud/generation',json={'config':{'parallel_workers':4}}).status_code==422
-    result=client.post('/api/cloud/generation',json={'config':{'infinite_mode':False,'generations':1,'population_size':4}})
+    result=client.post('/api/cloud/generation',json={'config':{'enabled_indicators':['RSI'],'infinite_mode':False,'generations':1,'population_size':4}})
     assert result.status_code==200,result.text
     another=JobQueue(app.state.db,settings)
     assert another.get(users[1]['id'],result.json()['id'])['state']=='QUEUED'

@@ -32,6 +32,7 @@ document.addEventListener('DOMContentLoaded',async()=>{
     $('symbols').innerHTML=metadata.symbols.map(source=>`<option value="${esc(source.symbol)}">${esc(source.symbol)} · ${esc(source.name)}</option>`).join('');
     $('symbols').value='EURUSD';$('symbols').onchange=datasetInfo;document.querySelector('[name=timeframe]').onchange=datasetInfo;datasetInfo();
     $('indicator-options').innerHTML=Object.keys(metadata.indicators).map(name=>`<label class="check"><input type="checkbox" name="indicator" value="${esc(name)}" ${['EMA','RSI','MACD','ATR','ADX'].includes(name)?'checked':''}>${esc(name)}</label>`).join('');
+    $('mix-indicator-pool').onclick=()=>{const pool=new Set(StratixMix.indicators(metadata.indicators));for(const input of $('indicator-options').querySelectorAll('input'))input.checked=pool.has(input.value);};
     await loadJobs();await serverStatus();await loadSubscription();setInterval(()=>{if(!me?.must_change_password){loadJobs().catch(()=>{});serverStatus().catch(()=>{});if(currentView==='subscription')loadSubscription().catch(()=>{});}},5000);
   }
   async function serverStatus(){const status=await api('/api/cloud/status');$('worker-state').textContent=status.worker_online?'● Worker online':'○ Worker sin señal';$('job-limit').textContent=`Máximo por trabajo: ${Math.round(status.max_job_seconds/60)} minutos · ${status.worker_slots} ejecución(es) por worker. Cerrar el navegador no cancela el trabajo.`;}

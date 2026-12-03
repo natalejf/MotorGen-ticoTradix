@@ -11,19 +11,21 @@ from backend import validation as module
 from backend.exploration_policy import normalize_config
 
 
-def test_builder_supports_five_distinct_indicators():
+def test_builder_supports_five_indicator_instances():
     names=['EMA','RSI','MACD','ATR','ADX']
     strategy=GeneticEngine().create_random_strategy('EURUSD','1h',names,['MARKET'],['ATR_CLASSIC'],
         min_indicators=5,max_indicators=5,rng=random.Random(11))
     assert len(strategy.buy_conditions)==len(strategy.sell_conditions)==5
-    assert {c.indicator for c in strategy.buy_conditions}==set(names)
+    assert {c.indicator for c in strategy.buy_conditions}<=set(names)
+    assert len({GeneticEngine._instance_key(c) for c in strategy.buy_conditions})==5
 
 
 def test_builder_rejects_inverted_counts_and_insufficient_selection():
     with pytest.raises(ValueError,match='mínimo'):
         normalize_config({'min_indicators_per_strategy':5,'max_indicators_per_strategy':2})
-    with pytest.raises(ValueError,match='suficientes'):
-        normalize_config({'enabled_indicators':['RSI']})
+    assert normalize_config({'enabled_indicators':['EMA']})['enabled_indicators']==['EMA']
+    with pytest.raises(ValueError,match='al menos'):
+        normalize_config({'enabled_indicators':[]})
 
 
 def test_walk_forward_cannot_relax_configured_pass_rate(monkeypatch):

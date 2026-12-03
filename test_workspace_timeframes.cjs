@@ -20,3 +20,7 @@ test('missing or unsupported timeframes are still rejected',()=>{
     assert.match(context.window.explorationConfigError({...valid,timeframes}),/temporalidad/);
   }
 });
+
+test('one indicator type can supply several distinct parameter instances',()=>{
+  assert.equal(context.window.explorationConfigError({...valid,enabled_indicators:['ATR'],min_indicators_per_strategy:4,max_indicators_per_strategy:5}),'');
+});
