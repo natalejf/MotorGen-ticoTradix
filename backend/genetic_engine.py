@@ -384,6 +384,7 @@ class GeneticEngine:
         self.best_tested_candidate = None
         self.research_candidates = []
         self.tested_hypotheses = set()
+        self.market_tested_sharpes = {}
         self.candidate_returns = {}
         self.log_messages: List[str] = []
 
@@ -420,6 +421,7 @@ class GeneticEngine:
             self.best_tested_candidate = None
             self.research_candidates = []
             self.tested_hypotheses = set()
+            self.market_tested_sharpes = {}
             self.candidate_returns = {}
             self.log_messages = []
             self.neural_nodes = []
@@ -1284,9 +1286,22 @@ class GeneticEngine:
 
     def _register_hypothesis(self,strategy,metrics,sharpes):
         key=self.hypothesis_key(strategy)
-        if key not in self.tested_hypotheses:
-            self.tested_hypotheses.add(key)
-            sharpes.append(metrics['sharpe_ratio'])
+        with self.lock:
+            if key not in self.tested_hypotheses:
+                self.tested_hypotheses.add(key)
+                sharpes.append(metrics['sharpe_ratio'])
+                market=(strategy.symbol,strategy.timeframe)
+                self.market_tested_sharpes.setdefault(market,[]).append(metrics['sharpe_ratio'])
+
+    def _classify_market(self,strategy,metrics,cfg,fallback_sharpes,returns):
+        market=(strategy.symbol,strategy.timeframe)
+        sharpes=self.market_tested_sharpes.get(market)
+        if sharpes is None:
+            # Legacy standalone classification callers explicitly supply a pool.
+            return self._classify(metrics,cfg,fallback_sharpes,returns)
+        metrics['dsr_scope']='symbol_timeframe'
+        metrics['dsr_market']=f'{strategy.symbol}/{strategy.timeframe}'
+        return self._classify(metrics,cfg,sharpes,returns)
 
     def _keep_research_candidate(self,individual,res,m,objective,max_candidates):
         # Preserve useful discoveries for inspection, without passing DSR or
@@ -1320,7 +1335,7 @@ class GeneticEngine:
                 if returns is None or len(returns)==0:
                     (research if entry.get('passed_filters') is False else approved).append(entry)
                     continue
-                passed,_=self._classify(entry['metrics'],cfg,sharpes,returns)
+                passed,_=self._classify_market(Strategy.from_dict(entry['strategy']),entry['metrics'],cfg,sharpes,returns)
                 entry['passed_filters']=passed
                 entry['discovery_status']='APPROVED' if passed else 'RESEARCH'
                 entry['rejection_reasons']=list(entry['metrics']['filter_failures'])
@@ -1866,7 +1881,7 @@ class GeneticEngine:
                     individual.metrics = m
                     self._register_hypothesis(individual,m,all_tested_sharpes)
                     pnl_arr = res.daily_returns
-                    passes, _dsr = self._classify(m, cls_cfg, all_tested_sharpes, pnl_arr)
+                    passes, _dsr = self._classify_market(individual,m,cls_cfg,all_tested_sharpes,pnl_arr)
                     if m['total_trades']==0:self.no_trade_count+=1
                     for reason in m.get('filter_failures',[]):
                         self.rejection_counts[reason]=self.rejection_counts.get(reason,0)+1
@@ -2138,6 +2153,7 @@ class GeneticEngine:
                 "research_count": len(self.research_candidates),
                 "discovered_count": len(self.candidates_passed)+len(self.research_candidates),
                 "unique_tested_count": len(self.tested_hypotheses),
+                "dsr_markets": {f'{symbol}/{tf}':{'unique_trials':len(values)} for (symbol,tf),values in self.market_tested_sharpes.items()},
                 "best_sharpe": round(best_sharpe, 2),
                 "avg_sharpe": round(avg_sharpe, 2),
                 "avg_win_rate": round(avg_win_rate, 1),
