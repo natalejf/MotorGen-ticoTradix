@@ -1264,8 +1264,11 @@ class GeneticEngine:
         self.reset_state()
         self.last_config = copy.deepcopy(config)
         if resume_candidates:
-            self.candidates_passed = copy.deepcopy([c for c in resume_candidates if c.get('passed_filters') is not False])
-            self.research_candidates = copy.deepcopy([c for c in resume_candidates if c.get('passed_filters') is False])[:30]
+            self.candidates_passed = copy.deepcopy([c for c in resume_candidates if c.get('passed_filters') is not False and not c.get('dsr_fallback')])
+            self.research_candidates = copy.deepcopy([c for c in resume_candidates if c.get('passed_filters') is False or c.get('dsr_fallback')])[:None if config.get('dsr_fallback') else 30]
+            for candidate in self.research_candidates:
+                candidate.update(passed_filters=False,discovery_status='RESEARCH')
+                candidate.pop('dsr_fallback',None)
             self.best_candidate = self.candidates_passed[0] if self.candidates_passed else None
         self.is_running = True
         self.should_stop = False
@@ -1310,8 +1313,8 @@ class GeneticEngine:
         return self._classify(metrics,cfg,sharpes,returns)
 
     def _keep_research_candidate(self,individual,res,m,objective,max_candidates):
-        # Preserve useful discoveries for inspection, without passing DSR or
-        # making them available to execution, batch saves or portfolios.
+        # Preserve evidence without rewriting DSR. Only an explicit discovery
+        # policy can expose these records for saving and subsequent validation.
         if (set(m.get('filter_failures',[]))!={'DSR'} or not res.trades
                 or len(res.trades)!=int(m['total_trades'])):
             return
@@ -1322,13 +1325,13 @@ class GeneticEngine:
             audit=getattr(res,'audit',{}),rules_desc=individual.to_human_description(),
             indicators_used=individual.get_used_indicators(),passed_filters=False,
             discovery_status='RESEARCH',rejection_reasons=list(m['filter_failures']),hypothesis_key=key)
-        limit=min(30,max_candidates or 30)
+        limit=max_candidates if getattr(self,'last_config',{}).get('dsr_fallback') else min(30,max_candidates or 30)
         with self.lock:
             self.candidate_returns[individual.id]=np.asarray(getattr(res,'daily_returns',[]),dtype=float)
             self.research_candidates=[c for c in self.research_candidates if c.get('hypothesis_key')!=key]
             self.research_candidates.append(entry)
             self.research_candidates.sort(key=lambda c:(c['metrics'].get('dsr',0),c['metrics'].get('sharpe_ratio',0)),reverse=True)
-            del self.research_candidates[limit:]
+            if limit is not None:del self.research_candidates[limit:]
             retained={c['strategy']['id'] for c in self.candidates_passed+self.research_candidates}
             self.candidate_returns={k:v for k,v in self.candidate_returns.items() if k in retained}
 
@@ -1355,7 +1358,8 @@ class GeneticEngine:
             research.sort(key=lambda c:(c['metrics'].get('dsr',0),c['metrics'].get('sharpe_ratio',0)),reverse=True)
             self.candidates_passed=approved[:max_candidates] if max_candidates else approved
             self.accepted_count=len(self.candidates_passed)
-            self.research_candidates=research[:min(30,max_candidates or 30)]
+            limit=max_candidates if cfg.get('dsr_fallback') else min(30,max_candidates or 30)
+            self.research_candidates=research[:limit]
             self.best_candidate=self.candidates_passed[0] if self.candidates_passed else None
             retained={c['strategy']['id'] for c in self.candidates_passed+self.research_candidates}
             self.candidate_returns={k:v for k,v in self.candidate_returns.items() if k in retained}
@@ -1557,6 +1561,8 @@ class GeneticEngine:
             periods_per_year=252,
         )
         m["dsr"] = dsr_val
+        m['dsr_passed'] = dsr_val >= min_dsr
+        m['dsr_filter_enabled'] = min_dsr > 0
         m['dsr_basis']='daily_equity_returns'
         m['dsr_observations']=len(pnl_arr)
         m['dsr_trials']=max(len(all_tested_sharpes),2)
@@ -1658,7 +1664,7 @@ class GeneticEngine:
 
             # --- Additional validators during exploration (WF/MV over top-N) ---
             self.validator_cfg = {
-                "validate_during_exploration": bool(config.get("validate_during_exploration", True)),
+                "validate_during_exploration": bool(config.get("validate_during_exploration", False)),
                 "wf_top_n": max(1, min(50, int(config.get("wf_top_n", 10) or 10))),
                 "mv_top_n": max(1, min(10, int(config.get("mv_top_n", 5) or 5))),
                 "wf_mode": str(config.get("wf_mode", "validation") or "validation"),
@@ -1967,19 +1973,49 @@ class GeneticEngine:
                     evaluated.append(individual)
                 return evaluated
 
+            # Run-local, bounded memo: immutable historical data and backtest
+            # settings are shared by this closure. Reclassify cached results
+            # against the current DSR budget rather than caching admission.
+            evaluation_cache={}
+            self.reused_evaluations=0
+
+            def cached_evaluate(population,workers):
+                results=[None]*len(population);missing=[];pending={}
+                for index,individual in enumerate(population):
+                    frame=dfs_map.get(f'{individual.symbol}_{individual.timeframe}')
+                    if frame is not None and frame.attrs.get('data_source'):
+                        individual.data_source=frame.attrs['data_source']
+                        individual.research_start_date=frame.attrs.get('research_start_date',start_date)
+                        individual.research_end_date=frame.attrs.get('research_end_date',end_date)
+                    key=self.hypothesis_key(individual)
+                    if key in evaluation_cache:
+                        results[index]=copy.deepcopy(evaluation_cache[key])
+                        results[index].strategy_id=individual.id
+                        self.reused_evaluations+=1
+                    elif key in pending:
+                        pending[key].append(index);self.reused_evaluations+=1
+                    else:missing.append(individual);pending[key]=[index]
+                fresh=self._evaluate_batch(missing,dfs_map,initial_deposit,bt_kwargs,
+                    workers,executor=persistent_pool) if missing else []
+                for result,individual in zip(fresh,missing):
+                    key=self.hypothesis_key(individual)
+                    for index in pending[key]:
+                        results[index]=copy.deepcopy(result)
+                        results[index].strategy_id=population[index].id
+                    evaluation_cache[key]=copy.deepcopy(result)
+                    if len(evaluation_cache)>16:evaluation_cache.pop(next(iter(evaluation_cache)))
+                return results
+
             def evaluate_population(population,gen):
                 if parallel_workers>1:
-                    results=self._evaluate_batch(
-                        population, dfs_map, initial_deposit, bt_kwargs,
-                        parallel_workers, executor=persistent_pool
-                    )
+                    results=cached_evaluate(population,parallel_workers)
                     evaluated=handle_results(population,results,gen)
                     self._refresh_discoveries(cls_cfg,all_tested_sharpes,objective,max_candidates)
                     return evaluated
                 evaluated=[]
                 for index,individual in enumerate(population):
                     if self.should_stop:break
-                    results=self._evaluate_batch([individual],dfs_map,initial_deposit,bt_kwargs,0)
+                    results=cached_evaluate([individual],0)
                     evaluated.extend(handle_results([individual],results,gen,offset=index,total=len(population)))
                     if search_mode=='random':
                         self.progress_pct=round(100*self.tested_count/max(num_combinations,1),1)
@@ -2143,10 +2179,13 @@ class GeneticEngine:
 
     def get_status(self) -> Dict[str, Any]:
         with self.lock:
-            if self.candidates_passed:
-                avg_win_rate = float(np.mean([c["metrics"]["win_rate_pct"] for c in self.candidates_passed]))
-                avg_sharpe = float(np.mean([c["metrics"]["sharpe_ratio"] for c in self.candidates_passed]))
-                best_sharpe = float(max(c["metrics"]["sharpe_ratio"] for c in self.candidates_passed))
+            cfg=getattr(self,'last_config',{})
+            fallback=[c for c in self.research_candidates if set(c.get('metrics',{}).get('filter_failures',[]))=={'DSR'}] if not self.candidates_passed and cfg.get('dsr_fallback',False) and float(cfg.get('min_dsr',.5))>0 else []
+            displayed=self.candidates_passed or fallback
+            if displayed:
+                avg_win_rate = float(np.mean([c["metrics"]["win_rate_pct"] for c in displayed]))
+                avg_sharpe = float(np.mean([c["metrics"]["sharpe_ratio"] for c in displayed]))
+                best_sharpe = float(max(c["metrics"]["sharpe_ratio"] for c in displayed))
             else:
                 avg_win_rate = 0.0
                 avg_sharpe = 0.0
@@ -2174,8 +2213,11 @@ class GeneticEngine:
                 },
                 "discarded_count": self.discarded_count,
                 "accepted_count": len(self.candidates_passed),
-                "candidates_count": len(self.candidates_passed),
+                "candidates_count": len(displayed),
+                "strict_candidates_count": len(self.candidates_passed),
                 "research_count": len(self.research_candidates),
+                "dsr_fallback_count": len(fallback),
+                "reused_evaluations": getattr(self,'reused_evaluations',0),
                 "discovered_count": len(self.candidates_passed)+len(self.research_candidates),
                 "unique_tested_count": len(self.tested_hypotheses),
                 "dsr_markets": {f'{symbol}/{tf}':{'unique_trials':len(values)} for (symbol,tf),values in self.market_tested_sharpes.items()},
@@ -2199,7 +2241,20 @@ class GeneticEngine:
 
     def get_candidates(self,include_research=False) -> List[Dict[str, Any]]:
         with self.lock:
-            return copy.deepcopy(self.candidates_passed+(self.research_candidates if include_research else []))
+            approved=copy.deepcopy(self.candidates_passed)
+            research=copy.deepcopy(self.research_candidates)
+            cfg=getattr(self,'last_config',{})
+            # Explicit discovery exception, never rewrite the statistical verdict.
+            if not approved and cfg.get('dsr_fallback',False) and float(cfg.get('min_dsr',.5))>0:
+                for candidate in research:
+                    if set(candidate.get('metrics',{}).get('filter_failures',[])) != {'DSR'}:
+                        continue
+                    candidate.update(passed_filters=True,dsr_passed=False,dsr_fallback=True,
+                        discovery_status='DSR_FALLBACK',
+                        admission_warning='Cumple filtros básicos; no supera DSR. Se conserva porque ningún candidato supera DSR.')
+                    approved.append(candidate)
+                return approved
+            return approved+(research if include_research else [])
 
     def clear_candidates(self):
         with self.lock:

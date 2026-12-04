@@ -1,0 +1,19 @@
+#section-engine .tab-btn{font-size:12px;white-space:nowrap;padding:14px 15px}
+#section-engine .tab-panel>div{border-radius:12px}
+#section-engine #panel-config{gap:18px}
+.engine-disclosure{border-top:1px solid var(--border-color,#30302a);margin-top:20px;padding-top:14px}
+.engine-disclosure summary{cursor:pointer;font-size:12px;color:var(--text-secondary,#aaa);padding:8px 0}
+.engine-validation{padding:24px;max-width:1000px;border:1px solid #30302a;border-radius:12px;background:var(--bg-secondary,#11120e)}
+.engine-validation h2{font-size:15px;font-weight:600;margin-bottom:8px}
+.engine-validation>p{font-size:12px;line-height:1.7;color:#aaa;max-width:720px}
+.validation-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin:16px 0;font-size:12px}
+.validation-toolbar label{display:flex;align-items:center;gap:10px}
+.validation-toolbar .tn-select{width:auto;max-width:100%}
+.validation-toolbar button{padding:8px 12px;font-size:12px}
+.discovery-warning{color:#d6ad67;font-size:11px;line-height:1.5;margin:6px 0 12px}
+[hidden]{display:none!important}
+.engine-tools{position:relative;font-size:12px}
+.engine-tools summary{cursor:pointer;border:1px solid #3a3a31;border-radius:7px;padding:8px 12px;color:#c5c5b6}
+.engine-tools>div{position:absolute;right:0;top:40px;z-index:40;background:#161810;border:1px solid #3a3a31;border-radius:9px;padding:8px;min-width:200px;box-shadow:0 12px 32px #0008}
+.engine-tools button{display:block;width:100%;margin:4px 0;text-align:left}
+#panel-classification .grid>div{padding:14px}

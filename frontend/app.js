@@ -798,7 +798,7 @@ function buildExplorationConfig() {
     // Rangos de salidas/riesgo editados manualmente (barrido TN)
     exit_ranges: state.exitRanges,
     // Validadores adicionales durante la exploración (WF + Multiverso top-N)
-    validate_during_exploration: document.getElementById('check-validate-during')?.checked ?? true,
+    validate_during_exploration: document.getElementById('check-validate-during')?.checked ?? false,
     wf_top_n: parseInt(document.getElementById('input-wf-top-n')?.value) || 10,
     mv_top_n: parseInt(document.getElementById('input-mv-top-n')?.value) || 5,
     mv_universes: parseInt(document.getElementById('input-explore-mv-universes')?.value) || 25,
@@ -817,7 +817,8 @@ function buildExplorationConfig() {
     min_net_profit_usd: parseFloat(document.getElementById('input-min-profit').value) || 0.0,
     min_sharpe: Number(document.getElementById('input-min-sharpe').value || 0.6),
     min_profit_factor: parseFloat(document.getElementById('input-min-pf').value) || 1.2,
-    min_dsr: Number(document.getElementById('input-min-dsr').value || 0.50),
+    min_dsr: document.getElementById('select-dsr-policy')?.value==='off' ? 0 : Number(document.getElementById('input-min-dsr').value === '' ? 0.50 : document.getElementById('input-min-dsr').value),
+    dsr_fallback: document.getElementById('select-dsr-policy')?.value==='fallback',
     max_candidates: maxCandRaw || maxCandResults || 0,
     min_indicators_per_strategy: parseInt(document.getElementById('input-min-indicators')?.value) || 2,
     max_indicators_per_strategy: parseInt(document.getElementById('input-max-indicators')?.value) || 5,
@@ -984,7 +985,7 @@ function updateUIExecutionState(running) {
 
 function renderCounters(data) {
   const progress=document.getElementById('engine-search-progress');
-  if(progress)progress.textContent=`${data.tested_count||0} evaluados · ${Math.max(0,(data.tested_count||0)-(data.no_trade_count||0))} con operaciones · ${data.candidates_count||0} aprobados retenidos · ${data.research_count||0} ejemplos descartados conservados para diagnóstico · ${data.unique_tested_count??data.tested_count??0} hipótesis únicas.`;
+  if(progress)progress.textContent=`${data.dsr_fallback_count||0} conservados por excepción DSR · ${data.reused_evaluations||0} backtests reutilizados · ${data.tested_count||0} evaluados · ${Math.max(0,(data.tested_count||0)-(data.no_trade_count||0))} con operaciones · ${data.strict_candidates_count ?? data.candidates_count ?? 0} superan clasificación · ${data.research_count||0} ejemplos descartados conservados para diagnóstico · ${data.unique_tested_count??data.tested_count??0} hipótesis únicas.`;
   const diagnostic=data.classification_diagnostics;
   const classificationSummary=document.getElementById('engine-classification-summary');
   if(classificationSummary)classificationSummary.textContent=diagnostic?.evaluated?`${diagnostic.passed} evaluaciones superaron clasificación (${Number(diagnostic.passed_pct).toFixed(1)}%) · ${diagnostic.rejected} no la superaron (${Number(diagnostic.rejected_pct).toFixed(1)}%). Los aprobados retenidos pueden ser menos por duplicados, límite Top o reclasificación.`:(data.tested_count&&Object.keys(data.rejection_counts||{}).length?'Sesión anterior: se conservaron los recuentos por filtro. La tasa global de aprobación se registrará en la próxima exploración.':'');
@@ -1017,7 +1018,7 @@ function renderCounters(data) {
   
   const resultsBadge = document.getElementById('results-count-badge');
   if (resultsBadge) {
-    resultsBadge.textContent = `${data.candidates_count || 0} Algoritmos Aprobados`;
+    resultsBadge.textContent = `${data.candidates_count || 0} candidatas · ${data.dsr_fallback_count || 0} con excepción DSR`;
   }
 
   const speedEl = document.getElementById('kpi-engine-speed');
@@ -1139,7 +1140,8 @@ function renderCandidates() {
 
     return `
       <div class="candidate-card group" data-id="${s.id}">
-        <div class="mb-2"><span class="tn-badge text-[10px]">Clasificación superada</span></div>
+        <div class="mb-2"><span class="tn-badge text-[10px]">${cand.dsr_fallback?'Filtros básicos · DSR no superado':'Clasificación superada'}</span></div>
+        ${cand.dsr_fallback?'<p class="discovery-warning">Se conserva porque ningún candidato supera DSR. Robustez pendiente.</p>':''}
         <!-- Top Card Row -->
         <div class="flex items-center justify-between mb-2">
           <div class="flex items-center gap-2">
@@ -1245,7 +1247,7 @@ async function openCandidateModal(candidateId) {
     document.getElementById('modal-title').textContent = cand.strategy.name;
     const research=cand.passed_filters===false;
     const classificationNote=document.getElementById('modal-classification-status');
-    if(classificationNote)classificationNote.textContent=research?`EN ESTUDIO · Cumple los filtros básicos, pero no supera DSR (${Number(cand.metrics.dsr||0).toFixed(3)}). ${cand.metrics.dsr_benchmark_sharpe!=null?`Sharpe ${Number(cand.metrics.sharpe_ratio).toFixed(2)} frente al referente DSR ${Number(cand.metrics.dsr_benchmark_sharpe).toFixed(2)} tras ${cand.metrics.dsr_trials} hipótesis${cand.metrics.dsr_market?' en '+cand.metrics.dsr_market:''}; este referente corresponde a DSR 0,50. `:''}Puedes revisar reglas, operaciones, curva y validadores. No está aprobado para guardar o ejecutar.`:'Clasificación superada. Consulta por separado los resultados de robustez.';
+    if(classificationNote)classificationNote.textContent=cand.dsr_fallback?'Excepción DSR: cumple filtros básicos, pero no supera DSR. Guardar permite validarlo después; no significa robustez aprobada.':research?`EN ESTUDIO · Cumple los filtros básicos, pero no supera DSR (${Number(cand.metrics.dsr||0).toFixed(3)}). ${cand.metrics.dsr_benchmark_sharpe!=null?`Sharpe ${Number(cand.metrics.sharpe_ratio).toFixed(2)} frente al referente DSR ${Number(cand.metrics.dsr_benchmark_sharpe).toFixed(2)} tras ${cand.metrics.dsr_trials} hipótesis${cand.metrics.dsr_market?' en '+cand.metrics.dsr_market:''}; este referente corresponde a DSR 0,50. `:''}Puedes revisar reglas, operaciones, curva y validadores. No está aprobado para guardar o ejecutar.`:'Clasificación superada. Consulta por separado los resultados de robustez.';
     const dir = cand.strategy.direction || 'BOTH';
     const dirLbl = dir === 'LONG_ONLY' ? ' · Solo Compras' : dir === 'SHORT_ONLY' ? ' · Solo Ventas' : '';
     document.getElementById('modal-subtitle').textContent = `${cand.strategy.symbol} · ${cand.strategy.timeframe}${dirLbl} · Orden ${cand.strategy.entry_order_type || 'MARKET'} · Modo ${cand.strategy.exit_mode} · TN Score ${cand.metrics.tn_score}`;
@@ -1723,7 +1725,7 @@ async function saveAllApprovedBatch() {
   const dateStr = new Date().toISOString().slice(0, 10);
   const timeStr = new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'}).replace(':', '');
   const defaultBatch = `Lote_${sym}_${tf}_${dateStr}_${timeStr}`;
-  const answer = prompt(`Nombre de la Carpeta / Lote para guardar las ${approved.length} estrategias aprobadas:`, defaultBatch);
+  const answer = prompt(`Nombre de la Carpeta / Lote para guardar las ${approved.length} candidatas conservadas:`, defaultBatch);
   if (answer === null || !answer.trim()) return;
   const batchName = answer.trim();
 
@@ -1738,7 +1740,7 @@ async function saveAllApprovedBatch() {
       })
     });
     const data = await res.json();
-    alert(`✓ Se guardaron ${data.count} estrategias aprobadas organizadas en la carpeta:\n"${batchName}"`);
+    alert(`✓ Se guardaron ${data.count} candidatas organizadas en la carpeta:\n"${batchName}"`);
     refreshSidebarBadges();
     if (document.getElementById('section-saved-strategies')?.classList.contains('hidden') === false) {
       refreshStrategiesView();
@@ -2079,6 +2081,10 @@ function renderSavedStrategiesGrid() {
   if (!container) return;
 
   let items = state.savedStrategies;
+  if(state.savedValidationFilter){
+    const kind=state.savedValidationFilter;
+    items=items.filter(c=>kind==='all'?c.retest?.approved_for_portfolio===true:(c.validation?.[kind] || c.retest?.[kind])?.passed===true);
+  }
   if (state.savedPairFilter !== 'ALL') {
     items = items.filter(cand => (cand.strategy || cand).symbol === state.savedPairFilter);
   }
@@ -2999,7 +3005,7 @@ async function saveAllTopPortfoliosBatch() {
     const res = await fetch('/api/portfolio-engine/save-all', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ folder: folder })
+      body: JSON.stringify({ folder: folder, validation_kind: document.getElementById('select-validation-kind')?.value || 'all' })
     });
     if (res.ok) {
       const data = await res.json();
@@ -3628,7 +3634,7 @@ window.refreshRetestView = refreshRetestResults;
 function updateRetestKpis() {
   const list = state.retestResults || [];
   const total = list.length;
-  const approved = list.filter(r => r.approved_for_portfolio).length;
+  const approved = list.filter(r => r.test_passed ?? r.approved_for_portfolio).length;
   const discarded = total - approved;
   const avgScore = total > 0 ? (list.reduce((acc, r) => acc + (r.robustness_score || 0), 0) / total).toFixed(1) : '0.0';
 
@@ -3641,7 +3647,7 @@ function updateRetestKpis() {
   if (elTot) elTot.textContent = total;
   if (elApp) elApp.textContent = approved;
   if (elDisc) elDisc.textContent = discarded;
-  if (elAvg) elAvg.textContent = `${avgScore} pts`;
+  if (elAvg) elAvg.textContent = list.some(r=>r.robustness_score!=null) ? `${avgScore} pts` : '—';
   if (elBadge) elBadge.textContent = `${total} EVALUADAS (${approved} APROBADAS)`;
 }
 
@@ -3662,14 +3668,14 @@ async function runBatchRetest() {
   }
   if (progressBox) progressBox.classList.remove('hidden');
   if (progressBar) progressBar.style.width = '20%';
-  if (progressText) progressText.textContent = `Analizando estrategias del lote "${folder}" con las 4 capas (WF, Monte Carlo, Multiverso y Meseta)...`;
+  if (progressText) progressText.textContent = `Analizando estrategias del lote "${folder}" con ${document.getElementById('select-validation-kind')?.selectedOptions[0]?.textContent || 'la suite completa'}...`;
   if (progressCounter) progressCounter.textContent = '20%';
 
   try {
     const res = await fetch('/api/retest/batch', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ folder: folder })
+      body: JSON.stringify({ folder: folder, validation_kind: document.getElementById('select-validation-kind')?.value || 'all' })
     });
 
     if (progressBar) progressBar.style.width = '85%';
@@ -3700,7 +3706,7 @@ async function runBatchRetest() {
     state.retestRunning = false;
     if (btn) {
       btn.disabled = false;
-      btn.innerHTML = `<span>⚡</span> Iniciar Retest de Robustez`;
+      btn.innerHTML = `<span>⚡</span> Ejecutar validación`;
     }
   }
 }
@@ -3718,11 +3724,11 @@ function renderRetestCards() {
 
   let list = state.retestResults || [];
   if (state.retestFilter === 'APPROVED') {
-    list = list.filter(r => r.approved_for_portfolio);
+    list = list.filter(r => r.test_passed ?? r.approved_for_portfolio);
   } else if (state.retestFilter === 'MODERATE') {
     list = list.filter(r => r.verdict === 'MODERADO');
   } else if (state.retestFilter === 'DISCARDED') {
-    list = list.filter(r => r.verdict === 'FRAGIL');
+    list = list.filter(r => r.verdict === 'FRAGIL' || r.test_passed === false);
   }
 
   if (list.length === 0) {
@@ -3737,7 +3743,7 @@ function renderRetestCards() {
   }
 
   container.innerHTML = list.map(r => {
-    const isApp = r.approved_for_portfolio;
+    const isApp = r.test_passed ?? r.approved_for_portfolio;
     const badgeCls = isApp 
       ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30' 
       : r.verdict === 'MODERADO' 
@@ -3750,13 +3756,13 @@ function renderRetestCards() {
     const pl = r.parameter_plateau || {};
     const cs = mc.cost_stress || null;
 
-    const wfeVal = Number(wf.overall_wfe || 0).toFixed(2);
-    const mcP95Dd = Number(mc.drawdown_p95_pct || 0).toFixed(1);
+    const wfeVal = r.walk_forward ? Number(wf.overall_wfe || 0).toFixed(2) : '—';
+    const mcP95Dd = r.monte_carlo ? Number(mc.drawdown_p95_pct || 0).toFixed(1) : '—';
     const mcProfPct = Number(mc.profitable_pct || 0).toFixed(1);
-    const mvProfPct = Number(mv.profitable_pct || 0).toFixed(1);
+    const mvProfPct = r.multiverse ? Number(mv.profitable_pct || 0).toFixed(1) : '—';
     const plScore = pl.plateau_score != null ? Number(pl.plateau_score).toFixed(1) : '--';
     const plProfPct = pl.profitable_pct != null ? `${Number(pl.profitable_pct).toFixed(0)}% vecinos` : 'Pendiente';
-    const stressSub = cs ? `Estrés ${cs.multiplier}x: ${cs.return_pct >= 0 ? '+' : ''}${cs.return_pct}%` : 'Peor caso 95% conf.';
+    const stressSub = !r.monte_carlo ? 'No ejecutado' : cs ? `Estrés ${cs.multiplier}x: ${cs.return_pct >= 0 ? '+' : ''}${cs.return_pct}%` : 'Peor caso 95% conf.';
 
     return `
       <div class="candidate-card group flex flex-col justify-between p-4 ${isApp ? 'border-emerald-500/30 hover:border-emerald-400' : ''}">
@@ -3781,7 +3787,7 @@ function renderRetestCards() {
           <div class="p-2.5 rounded bg-[#08080c] border border-[#202028] mb-3">
             <div class="flex items-center justify-between text-xs mb-1">
               <span class="text-[10px] text-[#71717a] uppercase font-bold">Stratix Robustness Score</span>
-              <span class="font-mono font-bold ${isApp ? 'text-emerald-400' : 'text-white'}">${r.robustness_score || 0} / 100</span>
+              <span class="font-mono font-bold ${isApp ? 'text-emerald-400' : 'text-white'}">${r.robustness_score != null ? r.robustness_score+' / 100' : 'Prueba individual'}</span>
             </div>
             <div class="w-full bg-[#1c1c24] h-1.5 rounded-full overflow-hidden">
               <div class="h-full ${isApp ? 'bg-emerald-400' : r.verdict === 'MODERADO' ? 'bg-yellow-400' : 'bg-red-400'}" style="width: ${r.robustness_score || 0}%"></div>
@@ -3793,7 +3799,7 @@ function renderRetestCards() {
             <div class="p-2 rounded bg-[#09090c] border border-[#1e1e26]">
               <div class="text-[9px] text-[#71717a] uppercase font-bold">1. Walk-Forward WFE</div>
               <div class="text-xs font-mono font-bold text-white mt-0.5">${wfeVal}</div>
-              <div class="text-[9px] text-[#a0a0ab]">${wfeVal >= 0.5 ? '✓ Robustez Temporal' : '⚠ Sobreajuste'}</div>
+              <div class="text-[9px] text-[#a0a0ab]">${!r.walk_forward ? 'No ejecutado' : wf.passed ? '✓ Prueba aprobada' : 'Prueba no aprobada'}</div>
             </div>
             <div class="p-2 rounded bg-[#09090c] border border-[#1e1e26]">
               <div class="text-[9px] text-[#71717a] uppercase font-bold">2. Monte Carlo P95 DD</div>
@@ -3815,12 +3821,12 @@ function renderRetestCards() {
 
         <!-- Action Footer -->
         <div class="mt-3.5 pt-2.5 flex items-center justify-between border-t border-[#1e1e24] gap-2">
-          ${isApp ? `
+          ${r.approved_for_portfolio ? `
             <button onclick="sendSingleRetestToPortfolio('${r.strategy_id}')" class="btn-primary text-[11px] py-1.5 px-3 flex-1 flex items-center justify-center gap-1.5 font-bold" title="Enviar directamente a la Ruta de Portafolios Multi-Par">
               <span>🧬</span> Enviar a Portafolio
             </button>
           ` : `
-            <span class="text-[10px] text-[#71717a] italic flex-1 text-center py-1">No apta para portafolio</span>
+            <span class="text-[10px] text-[#71717a] italic flex-1 text-center py-1">${r.test_passed ? 'Prueba aprobada · validación completa pendiente' : 'Validación completa pendiente'}</span>
           `}
           <button onclick="openCandidateModal('${r.strategy_id}')" class="btn-secondary text-[11px] py-1.5 px-3 flex items-center justify-center gap-1" title="Ver análisis y backtest completo">
             📊 Detalles

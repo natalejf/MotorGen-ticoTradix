@@ -30,6 +30,12 @@ test('results show approvals only, including stale sessions and robustness filte
   assert.equal(doc.querySelectorAll('.candidate-card').length,0);
   assert.match(doc.getElementById('candidates-grid').textContent,/Diagnóstico de búsqueda y filtros/);
   assert.equal(doc.querySelector('button'),null);
+  const fallback=make('exception',true);fallback.dsr_fallback=true;fallback.discovery_status='DSR_FALLBACK';fallback.metrics.dsr=.1;
+  w.state.candidates=[fallback];w.renderCandidates();
+  assert.equal(doc.querySelectorAll('.candidate-card').length,1);
+  assert.match(doc.querySelector('.candidate-card').textContent,/DSR no superado/);
+  assert.match(doc.querySelector('.discovery-warning').textContent,/ningún candidato supera DSR/);
+  assert.doesNotMatch(doc.querySelector('.candidate-card').textContent,/Clasificación superada/);
   assert.doesNotMatch(fs.readFileSync('frontend/index.html','utf8'),/select-candidate-state/);
   dom.window.close();
 });

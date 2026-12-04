@@ -38,7 +38,8 @@ class ExplorationConfigRequest(BaseModel):
     min_net_profit_usd: float = 0.0
     min_sharpe: float = 0.6
     min_profit_factor: float = 1.2
-    min_dsr: float = 0.5
+    min_dsr: float = Field(default=0.5,ge=0,le=1)
+    dsr_fallback: bool = True
     max_candidates: Optional[int] = None
 
     # Backtest modeling & costs
@@ -101,7 +102,7 @@ class ExplorationConfigRequest(BaseModel):
     direction: str = "BOTH"
 
     # Additional validators during exploration (TN: "ejecutar validadores adicionales")
-    validate_during_exploration: bool = True
+    validate_during_exploration: bool = False
     wf_top_n: int = 10            # 1..50: WF sobre los N mejores aceptados
     mv_top_n: int = 5             # 1..10: Multiverso sobre los N mejores aceptados
     wf_mode: str = "validation"   # "validation" | "reoptimization"

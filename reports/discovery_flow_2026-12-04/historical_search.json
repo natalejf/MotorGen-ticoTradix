@@ -1,0 +1,243 @@
+{
+  "seconds": 147.67,
+  "config": {
+    "symbol": "EURUSD",
+    "timeframe": "1h",
+    "symbols": [
+      "XAUUSD"
+    ],
+    "timeframes": [
+      "1h",
+      "1d"
+    ],
+    "start_date": "2024-08-10",
+    "end_date": "2026-08-11",
+    "holdout_pct": 0.0,
+    "mtf_mode": "separate",
+    "averaging_config": {
+      "enabled": false
+    },
+    "search_mode": "random",
+    "initial_deposit": 10000.0,
+    "objective": "tn_score",
+    "infinite_mode": false,
+    "generations": 35,
+    "population_size": 48,
+    "num_combinations": 6000,
+    "enabled_indicators": [
+      "EMA",
+      "SMA",
+      "RSI",
+      "BOLLINGER"
+    ],
+    "enabled_operators": null,
+    "enabled_entry_types": [
+      "MARKET"
+    ],
+    "enabled_exit_modes": [
+      "ATR_CLASSIC",
+      "TRAILING_ATR",
+      "BREAKEVEN"
+    ],
+    "indicator_ranges": null,
+    "exit_ranges": null,
+    "min_win_rate": 50,
+    "min_trades": 50,
+    "max_drawdown": 15,
+    "min_net_profit_usd": 0.0,
+    "min_sharpe": 1.2,
+    "min_profit_factor": 1.2,
+    "min_dsr": 0.5,
+    "max_candidates": 30,
+    "modeling_mode": "ohlc",
+    "spread_pips": null,
+    "slippage_pips": null,
+    "commission_per_lot": null,
+    "swap_long": null,
+    "swap_short": null,
+    "parallel_workers": 0,
+    "sizing_mode": "FIXED_RISK",
+    "risk_per_trade_pct": 1.0,
+    "fixed_lot": 0.01,
+    "fixed_cash_risk": 100.0,
+    "martingale_mult": 1.5,
+    "risk_multiplier": 1.0,
+    "fixed_rr": 0.0,
+    "reward_risk_ratio": 0.0,
+    "max_daily_loss_pct": 0.0,
+    "max_weekly_loss_pct": 0.0,
+    "max_monthly_loss_pct": 0.0,
+    "max_account_loss_pct": 0.0,
+    "max_daily_gain_pct": 0.0,
+    "max_weekly_gain_pct": 0.0,
+    "max_monthly_gain_pct": 0.0,
+    "max_account_gain_pct": 0.0,
+    "max_consecutive_wins": 0,
+    "max_consecutive_losses": 0,
+    "max_daily_trades": 4,
+    "max_open_trades": 1,
+    "no_new_trades_friday": false,
+    "no_monday_open": false,
+    "avoid_rollover": false,
+    "close_before_ny_close": false,
+    "close_before_weekend": true,
+    "min_indicators_per_strategy": 2,
+    "max_indicators_per_strategy": 5,
+    "prop_firm_filter": false,
+    "prop_firm_daily_loss_pct": 4.0,
+    "prop_firm_total_dd_pct": 8.0,
+    "prop_firm_target_pct": 8.0,
+    "challenge_capital": 10000.0,
+    "challenge_min_trading_days": 5,
+    "challenge_simulations": 10,
+    "challenge_min_pass_rate": 0.0,
+    "direction": "BOTH",
+    "validate_during_exploration": false,
+    "wf_top_n": 10,
+    "mv_top_n": 5,
+    "wf_mode": "validation",
+    "wf_reopt_depth": "standard",
+    "wf_windows": 4,
+    "wf_test_ratio": 0.25,
+    "wf_min_wfe": 0.5,
+    "wf_min_pass_rate": 60.0,
+    "wf_min_oos_sharpe": 0.5,
+    "mv_universes": 25,
+    "mv_preset": "balanced",
+    "mv_regimes": 3,
+    "island_model": true,
+    "num_islands": 3,
+    "migration_interval": 5,
+    "use_pareto": true,
+    "complexity_penalty": 0.03,
+    "dsr_fallback": true
+  },
+  "evaluated": 6000,
+  "unique": 6000,
+  "strict": 0,
+  "fallback": 15,
+  "displayed": 15,
+  "complete_trade_ledgers": true,
+  "candidates": [
+    {
+      "symbol": "XAUUSD",
+      "timeframe": "1h",
+      "dsr": 0.205,
+      "sharpe": 1.72,
+      "trades": 330,
+      "fallback": true
+    },
+    {
+      "symbol": "XAUUSD",
+      "timeframe": "1h",
+      "dsr": 0.131,
+      "sharpe": 1.62,
+      "trades": 67,
+      "fallback": true
+    },
+    {
+      "symbol": "XAUUSD",
+      "timeframe": "1h",
+      "dsr": 0.103,
+      "sharpe": 1.45,
+      "trades": 93,
+      "fallback": true
+    },
+    {
+      "symbol": "XAUUSD",
+      "timeframe": "1h",
+      "dsr": 0.09,
+      "sharpe": 1.4,
+      "trades": 139,
+      "fallback": true
+    },
+    {
+      "symbol": "XAUUSD",
+      "timeframe": "1h",
+      "dsr": 0.089,
+      "sharpe": 1.42,
+      "trades": 728,
+      "fallback": true
+    },
+    {
+      "symbol": "XAUUSD",
+      "timeframe": "1h",
+      "dsr": 0.076,
+      "sharpe": 1.36,
+      "trades": 51,
+      "fallback": true
+    },
+    {
+      "symbol": "XAUUSD",
+      "timeframe": "1h",
+      "dsr": 0.073,
+      "sharpe": 1.32,
+      "trades": 215,
+      "fallback": true
+    },
+    {
+      "symbol": "XAUUSD",
+      "timeframe": "1h",
+      "dsr": 0.063,
+      "sharpe": 1.32,
+      "trades": 59,
+      "fallback": true
+    },
+    {
+      "symbol": "XAUUSD",
+      "timeframe": "1h",
+      "dsr": 0.06,
+      "sharpe": 1.36,
+      "trades": 106,
+      "fallback": true
+    },
+    {
+      "symbol": "XAUUSD",
+      "timeframe": "1h",
+      "dsr": 0.06,
+      "sharpe": 1.33,
+      "trades": 61,
+      "fallback": true
+    },
+    {
+      "symbol": "XAUUSD",
+      "timeframe": "1h",
+      "dsr": 0.06,
+      "sharpe": 1.21,
+      "trades": 88,
+      "fallback": true
+    },
+    {
+      "symbol": "XAUUSD",
+      "timeframe": "1h",
+      "dsr": 0.041,
+      "sharpe": 1.25,
+      "trades": 60,
+      "fallback": true
+    },
+    {
+      "symbol": "XAUUSD",
+      "timeframe": "1h",
+      "dsr": 0.041,
+      "sharpe": 1.23,
+      "trades": 60,
+      "fallback": true
+    },
+    {
+      "symbol": "XAUUSD",
+      "timeframe": "1h",
+      "dsr": 0.034,
+      "sharpe": 1.3,
+      "trades": 86,
+      "fallback": true
+    },
+    {
+      "symbol": "XAUUSD",
+      "timeframe": "1h",
+      "dsr": 0.03,
+      "sharpe": 1.2,
+      "trades": 63,
+      "fallback": true
+    }
+  ]
+}

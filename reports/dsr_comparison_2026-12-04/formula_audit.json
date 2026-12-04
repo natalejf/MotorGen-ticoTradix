@@ -1,0 +1,256 @@
+{
+  "summary": {
+    "paper_examples": [
+      {
+        "trials": 100,
+        "skew": -3,
+        "kurtosis": 10,
+        "paper_dsr": 0.9004,
+        "reference": {
+          "dsr": 0.9003968344495116,
+          "benchmark_annual": 1.789406466272824
+        },
+        "production_dsr": 0.9
+      },
+      {
+        "trials": 46,
+        "skew": -3,
+        "kurtosis": 10,
+        "paper_dsr": 0.9505,
+        "reference": {
+          "dsr": 0.9505017068756568,
+          "benchmark_annual": 1.5868684126283032
+        },
+        "production_dsr": 0.951
+      },
+      {
+        "trials": 88,
+        "skew": 0,
+        "kurtosis": 3,
+        "paper_dsr": 0.9505,
+        "reference": {
+          "dsr": 0.9504908166761022,
+          "benchmark_annual": 1.7573687975527352
+        },
+        "production_dsr": 0.95
+      }
+    ],
+    "real_candidates": 15,
+    "formula_matches_all": true,
+    "real_passes_05": 0,
+    "max_rounding_error": 0.00041817987904146925,
+    "assumption_limit": "Confirms formula with specified inputs, not independence of trials or equivalence with TradingNote."
+  },
+  "candidates": [
+    {
+      "id": "strat_03c9855d",
+      "market": "XAUUSD/1h",
+      "sharpe": 1.62,
+      "trials": 3036,
+      "variance": 0.39270293434213244,
+      "observations": 625,
+      "independent": {
+        "dsr": 0.13105495410473567,
+        "benchmark_annual": 2.2300269548400937
+      },
+      "production": 0.131,
+      "passes_05": false
+    },
+    {
+      "id": "strat_717d08f6",
+      "market": "XAUUSD/1h",
+      "sharpe": 1.36,
+      "trials": 3036,
+      "variance": 0.39270293434213244,
+      "observations": 625,
+      "independent": {
+        "dsr": 0.0597254411574033,
+        "benchmark_annual": 2.2300269548400937
+      },
+      "production": 0.06,
+      "passes_05": false
+    },
+    {
+      "id": "strat_914afa4f",
+      "market": "XAUUSD/1h",
+      "sharpe": 1.72,
+      "trials": 3036,
+      "variance": 0.39270293434213244,
+      "observations": 625,
+      "independent": {
+        "dsr": 0.20516006168814482,
+        "benchmark_annual": 2.2300269548400937
+      },
+      "production": 0.205,
+      "passes_05": false
+    },
+    {
+      "id": "strat_d6e8e50b",
+      "market": "XAUUSD/1h",
+      "sharpe": 1.33,
+      "trials": 3036,
+      "variance": 0.39270293434213244,
+      "observations": 625,
+      "independent": {
+        "dsr": 0.060202092175857036,
+        "benchmark_annual": 2.2300269548400937
+      },
+      "production": 0.06,
+      "passes_05": false
+    },
+    {
+      "id": "strat_8548df50",
+      "market": "XAUUSD/1h",
+      "sharpe": 1.45,
+      "trials": 3036,
+      "variance": 0.39270293434213244,
+      "observations": 625,
+      "independent": {
+        "dsr": 0.10303878488490165,
+        "benchmark_annual": 2.2300269548400937
+      },
+      "production": 0.103,
+      "passes_05": false
+    },
+    {
+      "id": "strat_16cfb4fb",
+      "market": "XAUUSD/1h",
+      "sharpe": 1.2,
+      "trials": 3036,
+      "variance": 0.39270293434213244,
+      "observations": 625,
+      "independent": {
+        "dsr": 0.030089447327574737,
+        "benchmark_annual": 2.2300269548400937
+      },
+      "production": 0.03,
+      "passes_05": false
+    },
+    {
+      "id": "strat_60b933f0",
+      "market": "XAUUSD/1h",
+      "sharpe": 1.32,
+      "trials": 3036,
+      "variance": 0.39270293434213244,
+      "observations": 625,
+      "independent": {
+        "dsr": 0.06258182012095853,
+        "benchmark_annual": 2.2300269548400937
+      },
+      "production": 0.063,
+      "passes_05": false
+    },
+    {
+      "id": "strat_25f37806",
+      "market": "XAUUSD/1h",
+      "sharpe": 1.4,
+      "trials": 3036,
+      "variance": 0.39270293434213244,
+      "observations": 625,
+      "independent": {
+        "dsr": 0.09029425437682936,
+        "benchmark_annual": 2.2300269548400937
+      },
+      "production": 0.09,
+      "passes_05": false
+    },
+    {
+      "id": "strat_5b09cd43",
+      "market": "XAUUSD/1h",
+      "sharpe": 1.36,
+      "trials": 3036,
+      "variance": 0.39270293434213244,
+      "observations": 625,
+      "independent": {
+        "dsr": 0.07606895614725462,
+        "benchmark_annual": 2.2300269548400937
+      },
+      "production": 0.076,
+      "passes_05": false
+    },
+    {
+      "id": "strat_8e3483cb",
+      "market": "XAUUSD/1h",
+      "sharpe": 1.32,
+      "trials": 3036,
+      "variance": 0.39270293434213244,
+      "observations": 625,
+      "independent": {
+        "dsr": 0.0728841469691972,
+        "benchmark_annual": 2.2300269548400937
+      },
+      "production": 0.073,
+      "passes_05": false
+    },
+    {
+      "id": "strat_4d443762",
+      "market": "XAUUSD/1h",
+      "sharpe": 1.21,
+      "trials": 3036,
+      "variance": 0.39270293434213244,
+      "observations": 625,
+      "independent": {
+        "dsr": 0.06014180415454917,
+        "benchmark_annual": 2.2300269548400937
+      },
+      "production": 0.06,
+      "passes_05": false
+    },
+    {
+      "id": "strat_e5503a64",
+      "market": "XAUUSD/1h",
+      "sharpe": 1.3,
+      "trials": 3036,
+      "variance": 0.39270293434213244,
+      "observations": 625,
+      "independent": {
+        "dsr": 0.03397564831401184,
+        "benchmark_annual": 2.2300269548400937
+      },
+      "production": 0.034,
+      "passes_05": false
+    },
+    {
+      "id": "strat_ab0da16b",
+      "market": "XAUUSD/1h",
+      "sharpe": 1.25,
+      "trials": 3036,
+      "variance": 0.39270293434213244,
+      "observations": 625,
+      "independent": {
+        "dsr": 0.04110817957464252,
+        "benchmark_annual": 2.2300269548400937
+      },
+      "production": 0.041,
+      "passes_05": false
+    },
+    {
+      "id": "strat_0df1472c",
+      "market": "XAUUSD/1h",
+      "sharpe": 1.23,
+      "trials": 3036,
+      "variance": 0.39270293434213244,
+      "observations": 625,
+      "independent": {
+        "dsr": 0.04073683630923919,
+        "benchmark_annual": 2.2300269548400937
+      },
+      "production": 0.041,
+      "passes_05": false
+    },
+    {
+      "id": "strat_5793c178",
+      "market": "XAUUSD/1h",
+      "sharpe": 1.42,
+      "trials": 3036,
+      "variance": 0.39270293434213244,
+      "observations": 625,
+      "independent": {
+        "dsr": 0.0889400064446843,
+        "benchmark_annual": 2.2300269548400937
+      },
+      "production": 0.089,
+      "passes_05": false
+    }
+  ]
+}

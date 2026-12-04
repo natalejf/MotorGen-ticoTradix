@@ -216,6 +216,7 @@ class CreatePortfolioRequest(BaseModel):
 class BatchRetestRequest(BaseModel):
     folder: Optional[str] = "ALL"
     strategy_ids: Optional[List[str]] = None
+    validation_kind: str = Field(default='all',pattern='^(all|walk_forward|monte_carlo|multiverse)$')
 
 @app.post("/api/strategy/save")
 def save_strategy(req: SaveStrategyRequest):
@@ -454,13 +455,21 @@ def run_batch_retest(req: BatchRetestRequest):
     errors = []
     for s_data in targets:
         try:
-            r = validation_suite.run_full_retest(s_data)
+            r = validation_suite.run_selected_validation(s_data,req.validation_kind)
+            r['source_folder']=s_data.get('folder','General')
+            r['strategy_fingerprint']=genetic_engine.hypothesis_key(Strategy.from_dict(s_data.get('strategy',s_data)))
             results.append(r)
             # Save into strategy file as well
             try:
                 strat_id = r["strategy_id"]
                 rec = StrategyRecord.load(strat_id)
-                rec.data["retest"] = r
+                if req.validation_kind=='all':rec.data["retest"] = r
+                elif 'retest' in rec.data:
+                    rec.data['retest'].update(approved_for_portfolio=False,needs_retest=True,
+                        verdict='PENDIENTE',verdict_badge='Suite pendiente tras validación individual')
+                validations=rec.data.setdefault('validation',{})
+                for layer in ('walk_forward','monte_carlo','multiverse','parameter_plateau'):
+                    if layer in r:validations[layer]=r[layer]
                 rec.save(folder=rec.data.get("folder", "General"))
             except Exception:
                 pass
@@ -479,7 +488,7 @@ def run_batch_retest(req: BatchRetestRequest):
         "tested_count": len(results),
         "failed_count": len(errors),
         "errors": errors,
-        "approved_count": len([r for r in results if r.get("approved_for_portfolio")]),
+        "approved_count": len([r for r in results if r.get('test_passed',r.get("approved_for_portfolio"))]),
         "results": results
     }
 
@@ -499,6 +508,28 @@ def get_retest_results():
         if "retest" in s:
             res.append(s["retest"])
     return current(res)
+
+@app.post('/api/retest/separate-failed')
+def separate_failed_validations(req: Dict[str,Any]):
+    """Separate failed tests without deleting the saved algorithms."""
+    folder=req.get('folder')
+    if not folder or folder=='ALL':raise HTTPException(400,'Selecciona una carpeta concreta.')
+    moved=[]
+    for result in get_retest_results():
+        if result.get('needs_retest') or result.get('source_folder')!=folder:continue
+        if result.get('test_passed',result.get('approved_for_portfolio')) is not False:continue
+        record=StrategyRecord.load(result['strategy_id'])
+        if record.data.get('folder')!=folder:continue
+        fingerprint=genetic_engine.hypothesis_key(Strategy.from_dict(record.data.get('strategy',record.data)))
+        if fingerprint!=result.get('strategy_fingerprint'):continue
+        sources=[p for p in STRATEGY_DIR.glob(f'**/{record.id}.json') if p.parent.name==folder]
+        destination='Revisar - '+folder
+        record.data['batch_name']=destination
+        target=record.save(destination)
+        for source in sources:
+            if source.resolve()!=target.resolve():source.unlink()
+        moved.append(record.id)
+    return dict(moved_ids=moved,count=len(moved),folder='Revisar - '+folder)
 
 @app.post("/api/retest/send-to-portfolio")
 def send_retested_to_portfolio(req: Dict[str, Any]):
@@ -528,8 +559,9 @@ def clear_retest_results():
         try:
             sid = s.get("strategy", s).get("id")
             rec = StrategyRecord.load(sid)
-            if "retest" in rec.data:
-                del rec.data["retest"]
+            if "retest" in rec.data or 'validation' in rec.data:
+                rec.data.pop('retest',None)
+                rec.data.pop('validation',None)
                 rec.save(folder=rec.data.get("folder", "General"))
         except Exception:
             pass

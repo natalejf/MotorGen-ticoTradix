@@ -888,6 +888,32 @@ class ValidationSuite:
     # =========================================================================
     # 6. FULL RETEST SUITE (RUTA TRADINGNOTE — 4 CAPAS)
     # =========================================================================
+    def run_selected_validation(self, strategy_data, kind='all'):
+        """Keep independent test verdicts separate from full-suite approval."""
+        if kind=='all':return self.run_full_retest(strategy_data)
+        if kind not in ('walk_forward','monte_carlo','multiverse'):
+            raise ValueError('Validador desconocido')
+        from backend.data_manager import data_manager
+        from backend.volume_data import VOLUME_INDICATORS,prepare_volume_history
+        strat=Strategy.from_dict(strategy_data.get('strategy',strategy_data))
+        selected={k:v for k,v in [('start_date',strat.research_start_date),('end_date',strat.research_end_date)] if v}
+        df=data_manager.load_data(strat.symbol,strat.timeframe,source=strat.data_source,**selected)
+        if VOLUME_INDICATORS.intersection(strat.get_used_indicators()):df=prepare_volume_history(df)
+        initial=float(strategy_data.get('metrics',{}).get('initial_capital',10000) or 10000)
+        if kind=='walk_forward':result=self.run_walk_forward(strat,df)
+        elif kind=='multiverse':result=self.run_multiverse(strat,df,n_universes=60)
+        else:
+            backtest=backtester.run_backtest(strat,df,initial_deposit=initial)
+            result=self.run_monte_carlo(backtest.trades,initial_deposit=initial,
+                n_simulations=1000,strategy=strat,df=df)
+        passed=result.get('passed') is True
+        return dict(strategy_id=strat.id,strategy_name=strat.name,symbol=strat.symbol,
+            timeframe=strat.timeframe,validation_version=2,validation_kind=kind,
+            test_passed=passed,approved_for_portfolio=False,
+            verdict='TEST_APROBADO' if passed else 'TEST_NO_APROBADO',
+            verdict_badge='Prueba aprobada · suite pendiente' if passed else 'Prueba no aprobada',
+            checked_at=pd.Timestamp.now(tz='UTC').isoformat(),**{kind:result})
+
     def run_full_retest(
         self,
         strategy_data: Dict[str, Any],

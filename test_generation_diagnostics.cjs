@@ -14,13 +14,16 @@ test('rejected trial stays separate from approvals and diagnostics clear on rese
     best_tested_candidate:{name:'<img src=x onerror=alert(1)>',symbol:'EURUSD',timeframe:'4h',metrics:{sharpe_ratio:.5,profit_factor:1.3,dsr:.6,total_trades:90},failed_filters:['Sharpe']}});
   const doc=w.document;
   assert.match(doc.getElementById('engine-search-progress').textContent,/416 con operaciones/);
-  assert.equal(doc.getElementById('results-count-badge').textContent,'0 Algoritmos Aprobados');
+  assert.equal(doc.getElementById('results-count-badge').textContent,'0 candidatas · 0 con excepción DSR');
   assert.match(doc.getElementById('engine-nearest-trial').textContent,/Incumple: Sharpe/);
   assert.equal(doc.getElementById('engine-nearest-trial').querySelector('img'),null);
   assert.equal(doc.getElementById('engine-filter-rejections').children.length,2);
   assert.match(doc.getElementById('engine-filter-rejections').textContent,/100.0% · 511 de 511/);
   assert.match(doc.getElementById('engine-classification-summary').textContent,/511 no la superaron \(100.0%\)/);
   assert.match(doc.getElementById('engine-search-progress').textContent,/3 ejemplos descartados/);
+  w.renderCounters({tested_count:6000,candidates_count:15,strict_candidates_count:0,dsr_fallback_count:15});
+  assert.equal(doc.getElementById('results-count-badge').textContent,'15 candidatas · 15 con excepción DSR');
+  assert.match(doc.getElementById('engine-search-progress').textContent,/0 superan clasificación/);
   w.renderCounters({tested_count:10,candidates_count:0,rejection_counts:{DSR:8},
     classification_diagnostics:{evaluated:0,passed:0,rejected:0,passed_pct:0,rejected_pct:0}});
   assert.match(doc.getElementById('engine-filter-rejections').textContent,/80.0% · 8 de 10/);

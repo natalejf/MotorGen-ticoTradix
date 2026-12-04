@@ -90,9 +90,11 @@ document.addEventListener('DOMContentLoaded', () => {
     indicators:state.enabledIndicators,
     ranges:state.indicatorRanges,exitRanges:state.exitRanges
   });
-  const restoreUI = saved => {
+  const restoreUI = (saved,config={}) => {
     if (!saved?.fields) return;
     saved.fields.forEach(field=>{const el=$(field.id);if(el){el.value=field.value;if('checked' in el)el.checked=field.checked;}});
+    if(!saved.fields.some(field=>field.id==='select-dsr-policy') && $('select-dsr-policy')) $('select-dsr-policy').value=Number(config.min_dsr??.5)===0?'off':config.dsr_fallback?'fallback':'strict';
+    ['select-dsr-policy','check-validate-during'].forEach(id=>$(id)?.dispatchEvent(new Event('change')));
     state.selectedSymbols=new Set(saved.symbols);state.selectedSymbol=saved.symbols[0];
     state.selectedTimeframes=new Set(saved.timeframes);state.selectedTimeframe=saved.timeframes[0];
     state.enabledIndicators=saved.indicators;
@@ -110,11 +112,11 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   const sessionKey=()=>{const key=$('workspace-sessions').value;if(!key)throw new Error('Selecciona una sesión.');return encodeURIComponent(key);};
   action('workspace-open',async()=>{
-    const saved=await api(`/api/sessions/${sessionKey()}/open`,'POST');restoreUI(saved.ui_state);
+    const saved=await api(`/api/sessions/${sessionKey()}/open`,'POST');restoreUI(saved.ui_state,saved.config);
     state.candidates=saved.candidates;renderCandidates();await pollStatus();message('Sesión abierta.');
   });
   action('workspace-resume',async()=>{
-    const key=sessionKey(), saved=await api(`/api/sessions/${key}`);restoreUI(saved.ui_state);
+    const key=sessionKey(), saved=await api(`/api/sessions/${key}`);restoreUI(saved.ui_state,saved.config);
     await api(`/api/sessions/${key}/resume`,'POST');startPolling();message('Exploración reanudada con candidatos guardados.');
   });
   action('workspace-rename-session',async()=>{

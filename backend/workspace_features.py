@@ -160,6 +160,8 @@ def install_routes(app, engine, config_model):
     @app.post('/api/sessions')
     def save_session(req: SessionRequest):
         config = req.config or getattr(engine, 'last_config', {})
+        config = dict(config)
+        config.setdefault('dsr_fallback',False)  # Preserve strict policy in legacy sessions.
         config = config_model(**config).model_dump()
         with engine.lock:
             candidates = copy.deepcopy(engine.candidates_passed+getattr(engine,'research_candidates',[]))
@@ -196,7 +198,7 @@ def install_routes(app, engine, config_model):
         engine.reset_state()
         with engine.lock:
             engine.candidates_passed = copy.deepcopy([c for c in record['candidates'] if c.get('passed_filters') is not False])
-            engine.research_candidates = copy.deepcopy([c for c in record['candidates'] if c.get('passed_filters') is False])[:30]
+            engine.research_candidates = copy.deepcopy([c for c in record['candidates'] if c.get('passed_filters') is False])[:None if record['config'].get('dsr_fallback') else 30]
             for k, v in record['state'].items():
                 setattr(engine, k, v)
             engine.best_candidate = engine.candidates_passed[0] if engine.candidates_passed else None
@@ -208,7 +210,7 @@ def install_routes(app, engine, config_model):
         if engine.is_running:
             raise HTTPException(409, 'Hay una exploración activa')
         record = read_record('sessions', key)
-        config = config_model(**record['config']).model_dump()
+        config = config_model(**dict({'dsr_fallback':False},**record['config'])).model_dump()
         engine.start_exploration(config, resume_candidates=record['candidates'])
         return {'status': 'started', 'config': config, 'resume_mode': 'new_population_preserve_candidates'}
 
