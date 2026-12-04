@@ -1,0 +1,71 @@
+[
+  {
+    "experiment": "classification_parents",
+    "evaluated": 1680,
+    "approved_at_end": 0,
+    "research_at_end": 20,
+    "diagnostics": {
+      "evaluated": 1680,
+      "passed": 7,
+      "rejected": 1673,
+      "passed_pct": 0.4,
+      "rejected_pct": 99.6,
+      "reason_percentages": {
+        "Win rate": 11.5,
+        "Operaciones": 33.5,
+        "Sharpe": 43.6,
+        "Profit factor": 34.5,
+        "DSR": 99.5,
+        "Sin operaciones": 8.4,
+        "Beneficio": 19.0,
+        "Drawdown": 2.0
+      }
+    }
+  },
+  {
+    "experiment": "activity_parents",
+    "evaluated": 1680,
+    "approved_at_end": 0,
+    "research_at_end": 20,
+    "diagnostics": {
+      "evaluated": 1680,
+      "passed": 9,
+      "rejected": 1671,
+      "passed_pct": 0.5,
+      "rejected_pct": 99.5,
+      "reason_percentages": {
+        "Win rate": 16.3,
+        "Operaciones": 68.5,
+        "Sharpe": 58.8,
+        "Profit factor": 48.2,
+        "DSR": 98.1,
+        "Sin operaciones": 10.9,
+        "Beneficio": 28.2,
+        "Drawdown": 1.5
+      }
+    }
+  },
+  {
+    "experiment": "activity_calmar_atr",
+    "evaluated": 1680,
+    "approved_at_end": 0,
+    "research_at_end": 20,
+    "diagnostics": {
+      "evaluated": 1680,
+      "passed": 3,
+      "rejected": 1677,
+      "passed_pct": 0.2,
+      "rejected_pct": 99.8,
+      "reason_percentages": {
+        "Win rate": 34.2,
+        "Operaciones": 37.4,
+        "Sharpe": 63.3,
+        "Profit factor": 56.7,
+        "DSR": 99.5,
+        "Sin operaciones": 7.9,
+        "Beneficio": 33.3,
+        "Drawdown": 12.6
+      }
+    }
+  }
+]

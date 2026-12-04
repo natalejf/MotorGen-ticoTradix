@@ -374,6 +374,9 @@ class GeneticEngine:
         self.enabled_operators = None
         self.rejection_counts = {}
         self.no_trade_count = 0
+        self.classification_evaluated_count = 0
+        self.classification_passed_count = 0
+        self.classification_rejected_count = 0
         # Exploration date range (start_date, end_date) — inclusive, None = full
         self.date_range: Tuple[Optional[str], Optional[str]] = (None, None)
         # Additional validators (WF/MV) config applied during exploration
@@ -414,6 +417,9 @@ class GeneticEngine:
             self.accepted_count = 0
             self.rejection_counts = {}
             self.no_trade_count = 0
+            self.classification_evaluated_count = 0
+            self.classification_passed_count = 0
+            self.classification_rejected_count = 0
             self.progress_pct = 0.0
             self.current_generation = 0
             self.candidates_passed = []
@@ -1515,6 +1521,17 @@ class GeneticEngine:
             if self.best_tested_candidate is None or rank(trial)>rank(self.best_tested_candidate):
                 self.best_tested_candidate=trial
 
+    def _record_classification(self,metrics,passed):
+        """Count decisions at evaluation time, independently of top-N and duplicates."""
+        with self.lock:
+            self.classification_evaluated_count+=1
+            self.classification_passed_count+=int(passed)
+            self.classification_rejected_count+=int(not passed)
+            self.no_trade_count+=int(metrics['total_trades']==0)
+            if not passed:
+                for reason in set(metrics.get('filter_failures') or ['Otros filtros']):
+                    self.rejection_counts[reason]=self.rejection_counts.get(reason,0)+1
+
     def _classify(
         self,
         m: Dict[str, Any],
@@ -1557,6 +1574,7 @@ class GeneticEngine:
             passes_prop_firm = (max_dl <= prop_daily_loss) and (max_dd <= prop_total_dd)
 
         checks={
+            'Sin operaciones':m['total_trades']>0,
             'Win rate':m['win_rate_pct']>=min_win_rate,
             'Operaciones':m['total_trades']>=min_trades,
             'Drawdown':m['max_drawdown_pct']<=max_drawdown,
@@ -1882,9 +1900,6 @@ class GeneticEngine:
                     self._register_hypothesis(individual,m,all_tested_sharpes)
                     pnl_arr = res.daily_returns
                     passes, _dsr = self._classify_market(individual,m,cls_cfg,all_tested_sharpes,pnl_arr)
-                    if m['total_trades']==0:self.no_trade_count+=1
-                    for reason in m.get('filter_failures',[]):
-                        self.rejection_counts[reason]=self.rejection_counts.get(reason,0)+1
                     if challenge_cfg["enabled"] and (objective == "pass_rate" or passes):
                         try:
                             pf = validation_suite.evaluate_prop_firm(
@@ -1904,6 +1919,7 @@ class GeneticEngine:
                                 if (challenge_cfg["min_pass_rate"] > 0
                                         and pf["pass_rate_pct"] < challenge_cfg["min_pass_rate"]):
                                     passes = False
+                                    m['filter_failures'].append('Pass rate de fondeo')
                         except Exception as ce:
                             self.log(f"⚠ Simulación de reto falló: {ce}")
                     # --- K: examen sorpresa — las aprobadas se evalúan SOLO en el tramo reservado ---
@@ -1937,6 +1953,7 @@ class GeneticEngine:
                         complexity_penalty=complexity_penalty,
                     )
                     self.tested_count += 1
+                    self._record_classification(m,passes)
                     self._remember_tested(individual,m,passes)
                     if search_mode == 'genetic':
                         fraction = (ind_idx + 1) / max(pop_size_local, 1)
@@ -2147,6 +2164,14 @@ class GeneticEngine:
                 "tested_count": self.tested_count,
                 "no_trade_count": self.no_trade_count,
                 "rejection_counts": dict(self.rejection_counts),
+                "classification_diagnostics": {
+                    "evaluated":self.classification_evaluated_count,
+                    "passed":self.classification_passed_count,
+                    "rejected":self.classification_rejected_count,
+                    "passed_pct":round(100*self.classification_passed_count/self.classification_evaluated_count,1) if self.classification_evaluated_count else 0.,
+                    "rejected_pct":round(100*self.classification_rejected_count/self.classification_evaluated_count,1) if self.classification_evaluated_count else 0.,
+                    "reason_percentages":{reason:round(100*count/self.classification_evaluated_count,1) for reason,count in self.rejection_counts.items()} if self.classification_evaluated_count else {},
+                },
                 "discarded_count": self.discarded_count,
                 "accepted_count": len(self.candidates_passed),
                 "candidates_count": len(self.candidates_passed),
@@ -2183,7 +2208,13 @@ class GeneticEngine:
             self.candidate_returns.clear()
             self.tested_count = 0
             self.discarded_count = 0
+            self.rejection_counts.clear()
+            self.no_trade_count=0
+            self.classification_evaluated_count=0
+            self.classification_passed_count=0
+            self.classification_rejected_count=0
             self.best_candidate = None
+            self.best_tested_candidate=None
 
     def get_neural_tree(self) -> Dict[str, Any]:
         with self.lock:

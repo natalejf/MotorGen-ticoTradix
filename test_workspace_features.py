@@ -93,6 +93,10 @@ def test_technical_exploration_and_averaging_smoke(monkeypatch):
     engine._thread.join(timeout=15)
     assert not engine.is_running
     assert engine.tested_count == 4, engine.log_messages
+    diagnostic=engine.get_status()['classification_diagnostics']
+    assert diagnostic['evaluated']==4
+    assert diagnostic['passed']+diagnostic['rejected']==4
+    assert all(0<=pct<=100 for pct in diagnostic['reason_percentages'].values())
     assert not any('Error en la exploración' in line for line in engine.log_messages)
     strategy=Strategy(direction='LONG_ONLY',buy_conditions=[Condition('RSI',{'period':2},'GREATER_THAN','value',target_value=0)],
                       exit_mode='TIME_EXIT',max_bars=20,sl_atr=100,tp_atr=100,

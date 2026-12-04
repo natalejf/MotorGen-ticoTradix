@@ -984,7 +984,10 @@ function updateUIExecutionState(running) {
 
 function renderCounters(data) {
   const progress=document.getElementById('engine-search-progress');
-  if(progress)progress.textContent=`${data.tested_count||0} evaluados · ${Math.max(0,(data.tested_count||0)-(data.no_trade_count||0))} con operaciones · ${data.candidates_count||0} aprobados · ${data.research_count||0} en estudio · ${data.unique_tested_count??data.tested_count??0} hipótesis únicas.`;
+  if(progress)progress.textContent=`${data.tested_count||0} evaluados · ${Math.max(0,(data.tested_count||0)-(data.no_trade_count||0))} con operaciones · ${data.candidates_count||0} aprobados retenidos · ${data.research_count||0} ejemplos descartados conservados para diagnóstico · ${data.unique_tested_count??data.tested_count??0} hipótesis únicas.`;
+  const diagnostic=data.classification_diagnostics;
+  const classificationSummary=document.getElementById('engine-classification-summary');
+  if(classificationSummary)classificationSummary.textContent=diagnostic?.evaluated?`${diagnostic.passed} evaluaciones superaron clasificación (${Number(diagnostic.passed_pct).toFixed(1)}%) · ${diagnostic.rejected} no la superaron (${Number(diagnostic.rejected_pct).toFixed(1)}%). Los aprobados retenidos pueden ser menos por duplicados, límite Top o reclasificación.`:(data.tested_count&&Object.keys(data.rejection_counts||{}).length?'Sesión anterior: se conservaron los recuentos por filtro. La tasa global de aprobación se registrará en la próxima exploración.':'');
   const nearest=document.getElementById('engine-nearest-trial'),trial=data.best_tested_candidate;
   if(nearest){
     const m=trial?.metrics,c=data.classification||{};
@@ -993,20 +996,28 @@ function renderCounters(data) {
     nearest.textContent=trial?`Más cercano a los filtros: ${trial.name} · ${trial.symbol}/${trial.timeframe} · Sharpe ${Number(m.sharpe_ratio).toFixed(2)} (mín. ${c.min_sharpe??0.6}) · PF ${Number(m.profit_factor).toFixed(2)} (mín. ${c.min_profit_factor??1.2}) · DSR ${Number(m.dsr).toFixed(3)} (mín. ${c.min_dsr??0.5})${dsrContext} · ${m.total_trades} operaciones. ${trial.failed_filters.length?'Incumple: '+trial.failed_filters.join(', '):'Cumple clasificación; esto no implica robustez validada.'}`:'';
   }
   const rejections=document.getElementById('engine-filter-rejections');
-  if(rejections)rejections.replaceChildren(...Object.entries(data.rejection_counts||{}).sort((a,b)=>b[1]-a[1]).map(([name,count])=>{const li=document.createElement('li');li.textContent=`${name}: ${count} rechazos`;return li;}));
+  if(rejections)rejections.replaceChildren(...Object.entries(data.rejection_counts||{}).sort((a,b)=>b[1]-a[1]).map(([name,count])=>{
+    const denominator=diagnostic?.evaluated||data.tested_count||0;
+    const pct=denominator?Math.min(100,100*count/denominator):0;
+    const li=document.createElement('li');li.className='py-1';
+    const label=document.createElement('div');label.className='flex justify-between gap-3';
+    const title=document.createElement('span');title.textContent=name;
+    const value=document.createElement('span');value.className='font-mono';value.textContent=`${pct.toFixed(1)}% · ${count} de ${denominator}`;
+    label.append(title,value);const track=document.createElement('div');track.className='h-1 mt-1 rounded bg-[#262634]';
+    const bar=document.createElement('div');bar.className='h-1 rounded bg-[#c9ae78]';bar.style.width=`${pct}%`;track.append(bar);li.append(label,track);return li;
+  }));
   document.getElementById('kpi-generation').textContent = `Gen ${data.current_generation || 0}`;
   document.getElementById('kpi-tested').textContent = (data.tested_count || 0).toLocaleString();
   document.getElementById('kpi-discarded').textContent = (data.discarded_count || 0).toLocaleString();
   const rejectionDetail=document.getElementById('kpi-rejection-detail');
   if(rejectionDetail){const top=Object.entries(data.rejection_counts||{}).sort((a,b)=>b[1]-a[1]).slice(0,2).map(([name,count])=>`${name}: ${count}`);rejectionDetail.textContent=[data.no_trade_count?`Sin operaciones: ${data.no_trade_count}`:'',...top].filter(Boolean).join(' · ');}
   document.getElementById('kpi-candidates').textContent = (data.candidates_count ?? data.accepted_count ?? 0).toLocaleString();
-  const researchKpi=document.getElementById('kpi-research');if(researchKpi)researchKpi.textContent=`${data.research_count||0} en estudio`;
   document.getElementById('kpi-best-sharpe').textContent = (data.best_sharpe || 0).toFixed(2);
   document.getElementById('kpi-avg-winrate').textContent = `${(data.avg_win_rate || 0).toFixed(1)}%`;
   
   const resultsBadge = document.getElementById('results-count-badge');
   if (resultsBadge) {
-    resultsBadge.textContent = `${data.candidates_count || 0} Algoritmos Aprobados${data.research_count?` · ${data.research_count} en estudio`:""}`;
+    resultsBadge.textContent = `${data.candidates_count || 0} Algoritmos Aprobados`;
   }
 
   const speedEl = document.getElementById('kpi-engine-speed');
@@ -1038,7 +1049,7 @@ function renderActivityLogs(logs) {
 
 async function fetchCandidates() {
   try {
-    const res = await fetch('/api/candidates?include_research=true');
+    const res = await fetch('/api/candidates');
     const data = await res.json();
     state.candidates = data;
     renderCandidates();
@@ -1057,10 +1068,8 @@ function renderCandidates() {
   const container = document.getElementById('candidates-grid');
   if (!container) return;
 
-  let list = [...state.candidates];
-  const candidateState=document.getElementById('select-candidate-state')?.value||'all';
-  if(candidateState==='approved')list=list.filter(c=>c.passed_filters!==false);
-  if(candidateState==='research')list=list.filter(c=>c.passed_filters===false);
+  // Also guard restored sessions or stale client state containing rejected trials.
+  let list = state.candidates.filter(c=>c.passed_filters!==false&&c.discovery_status!=='RESEARCH');
 
   if (state.filterWfOnly) {
     list = list.filter(c => c.validation?.walk_forward?.passed === true);
@@ -1097,9 +1106,8 @@ function renderCandidates() {
     container.innerHTML = `
       <div class="col-span-full py-16 text-center text-[#71717a]">
         <div class="text-3xl mb-3">⚙️</div>
-        <div class="text-sm font-medium text-white mb-1">Sin algoritmos en esta vista todavía</div>
-        <div class="text-xs">${state.filterWfOnly||state.filterMultiverseOnly?'Ningún candidato supera los validadores seleccionados. Los pendientes y no evaluados quedan ocultos. En exploración solo se validan los Top N configurados.':'El motor evalúa combinaciones continuas. Las que cumplan Clasificación aparecerán aquí automáticamente.'}</div>
-        ${state.candidates.some(c=>c.passed_filters===false)?'<button type="button" class="btn-secondary text-xs mt-3" onclick="showResearchCandidates()">Mostrar candidatos en estudio</button>':''}
+        <div class="text-sm font-medium text-white mb-1">Sin algoritmos aprobados en esta vista</div>
+        <div class="text-xs">${state.filterWfOnly||state.filterMultiverseOnly?'Ninguna aprobada supera los validadores seleccionados. Los pendientes y no evaluados quedan ocultos. En exploración solo se validan los Top N configurados.':'Aquí sólo aparecen los que superan todos los filtros de clasificación configurados. Consulta los porcentajes y motivos de descarte en Diagnóstico de búsqueda y filtros.'}</div>
       </div>
     `;
     return;
@@ -1109,8 +1117,7 @@ function renderCandidates() {
     const m = cand.metrics;
     const s = cand.strategy;
     const rank = idx + 1;
-    const isResearch=cand.passed_filters===false;
-    const isLead = rank === 1&&!isResearch;
+    const isLead = rank === 1;
 
     // Sparkline SVG path calculation
     const spark = cand.sparkline || [];
@@ -1132,7 +1139,7 @@ function renderCandidates() {
 
     return `
       <div class="candidate-card group" data-id="${s.id}">
-        <div class="mb-2"><span class="tn-badge text-[10px]" ${isResearch?'style="color:#c9ae78;border-color:#5e5034"':''}>${isResearch?'En estudio · DSR sin superar':'Clasificación superada'}</span></div>
+        <div class="mb-2"><span class="tn-badge text-[10px]">Clasificación superada</span></div>
         <!-- Top Card Row -->
         <div class="flex items-center justify-between mb-2">
           <div class="flex items-center gap-2">
@@ -1198,7 +1205,7 @@ function renderCandidates() {
             <span class="text-[11px] font-medium">Ver análisis completo</span>
             <span class="group-hover:translate-x-1 transition-transform">→</span>
           </button>
-          <button type="button" ${isResearch?'disabled':''} onclick="event.stopPropagation(); saveSingleStrategy('${s.id}')" class="text-[11px] py-1 px-2.5 rounded bg-[#16161c] hover:bg-white hover:text-black border border-[#2a2a34] text-white transition-all disabled:opacity-40" title="${isResearch?'Requiere superar la clasificación para guardar como aprobado':'Guardar estrategia en Mis Algoritmos'}">
+          <button type="button" onclick="event.stopPropagation(); saveSingleStrategy('${s.id}')" class="text-[11px] py-1 px-2.5 rounded bg-[#16161c] hover:bg-white hover:text-black border border-[#2a2a34] text-white transition-all" title="Guardar estrategia en Mis Algoritmos">
             💾 Guardar
           </button>
         </div>
@@ -1213,13 +1220,6 @@ function renderCandidates() {
       openCandidateModal(candId);
     });
   });
-}
-
-function showResearchCandidates(){
-  state.filterWfOnly=false;state.filterMultiverseOnly=false;
-  const selected=document.getElementById('select-candidate-state');if(selected)selected.value='research';
-  for(const id of ['filter-wf','filter-mv']){const input=document.getElementById(id);if(input)input.checked=false;}
-  renderCandidates();
 }
 
 // ============================================================================

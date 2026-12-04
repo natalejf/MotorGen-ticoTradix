@@ -163,8 +163,9 @@ def install_routes(app, engine, config_model):
         config = config_model(**config).model_dump()
         with engine.lock:
             candidates = copy.deepcopy(engine.candidates_passed+getattr(engine,'research_candidates',[]))
-            status = {k: getattr(engine, k) for k in ('tested_count', 'discarded_count', 'accepted_count',
-                                                      'current_generation', 'progress_pct', 'total_combinations')}
+            status = {k: copy.deepcopy(getattr(engine, k)) for k in ('tested_count', 'discarded_count', 'accepted_count',
+                'current_generation', 'progress_pct', 'total_combinations','no_trade_count','rejection_counts',
+                'classification_evaluated_count','classification_passed_count','classification_rejected_count')}
         key = uuid.uuid4().hex
         return write_record('sessions', key, dict(id=key, name=req.name, config=config,
                             candidates=candidates, state=status, ui_state=req.ui_state,

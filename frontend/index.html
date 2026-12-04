@@ -179,7 +179,6 @@
                 Aceptadas / Aprobadas
               </div>
               <div id="kpi-candidates" class="text-base font-mono font-bold text-white">0</div>
-              <div id="kpi-research" class="text-[10px] text-[#c9ae78]">0 en estudio</div>
             </div>
             <div class="border-l border-[#24242d] pl-6">
               <div class="text-[10px] text-[#71717a] uppercase font-semibold">Mejor Sharpe aprobado</div>
@@ -1040,13 +1039,6 @@
                     <option value="trades">Total Operaciones</option>
                   </select>
                 </div>
-                <label class="text-xs text-[#a0a0ab]">Mostrar
-                  <select id="select-candidate-state" class="tn-select text-xs" onchange="renderCandidates()">
-                    <option value="all">Todos los descubrimientos</option>
-                    <option value="approved">Clasificación superada</option>
-                    <option value="research">En estudio · DSR</option>
-                  </select>
-                </label>
                 <!-- Límite Aprobadas Visible -->
                 <div class="flex items-center gap-1.5 p-1 px-2.5 rounded bg-[#13131a] border border-[#262634]" title="Límite máximo de algoritmos retenidos en resultados (los mejores reemplazan a los peores)">
                   <span class="text-[11px] text-[#a0a0ab] font-bold">Límite Top:</span>
@@ -1079,10 +1071,12 @@
             <details class="tn-card my-3 text-xs" id="engine-search-diagnostics">
               <summary class="cursor-pointer">Diagnóstico de búsqueda y filtros</summary>
               <p id="engine-search-progress" class="text-[#a0a0ab] my-2">Inicia una exploración para ver qué está evaluando el motor.</p>
+              <p id="engine-classification-summary" class="text-[#a0a0ab] my-2"></p>
               <p id="engine-nearest-trial" class="text-[#a0a0ab] my-2"></p>
               <ul id="engine-filter-rejections" class="space-y-1 text-[#a0a0ab]"></ul>
-              <p class="text-[10px] text-[#71717a] mt-2">Un algoritmo puede incumplir varios filtros. Los ejemplos de diagnóstico no son algoritmos aprobados ni validación de robustez.</p>
+              <p class="text-[10px] text-[#71717a] mt-2">Porcentajes sobre las evaluaciones clasificadas: una combinación puede fallar varios filtros, por lo que los porcentajes no tienen que sumar 100%. Se contabiliza cada evaluación al realizarse, incluidas las reevaluaciones genéticas. Los ejemplos de diagnóstico no son aprobados ni validación de robustez.</p>
             </details>
+            <p class="text-[10px] text-[#71717a] my-2">Resultados: sólo clasificación aprobada. Comprueba por separado las validaciones de robustez y los datos reservados antes de considerar una cuenta real.</p>
             <div id="candidates-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
           </div>
 
@@ -2188,7 +2182,7 @@
   <!-- APPLICATION SCRIPT -->
   <script src="online-preview.js?v=1.8.0"></script>
   <script src="random-mix.js?v=2.6.2"></script>
-  <script src="app.js?v=2.6.6"></script>
+  <script src="app.js?v=2.6.7"></script>
   <script src="workspace.js?v=2.6.2"></script>
   <script src="library-layout.js"></script>
   <script src="position-sizing.js?v=1.0.0"></script>

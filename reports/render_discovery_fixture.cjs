@@ -6,7 +6,7 @@ const candidates = JSON.parse(fs.readFileSync(`${dir}/visible_candidates.json`, 
 const source = fs.readFileSync('frontend/app.js', 'utf8');
 const start = source.indexOf('function renderCandidates()');
 const end = source.indexOf('// CANDIDATE DETAIL MODAL', start);
-const dom = new JSDOM('<select id="select-candidate-state"><option value="all">Todos</option><option value="approved">Aprobados</option><option value="research">Estudio</option></select><div id="candidates-grid"></div>', {runScripts:'outside-only'});
+const dom = new JSDOM('<div id="candidates-grid"></div>', {runScripts:'outside-only'});
 const w = dom.window;
 const workspace = fs.readFileSync('frontend/workspace.js', 'utf8');
 w.eval(workspace.slice(0, workspace.indexOf('window.explorationConfigError')));
@@ -16,17 +16,10 @@ w.openCandidateModal = id => opened = id;
 w.eval(source.slice(start, end));
 w.renderCandidates();
 const cards = [...w.document.querySelectorAll('.candidate-card')];
-assert.equal(cards.length, 3);
-for (const card of cards) {
-  assert.match(card.textContent, /En estudio · DSR sin superar/);
-  assert.equal(card.querySelector('button[disabled]').disabled, true);
-  card.querySelector('.btn-card-action').click();
-  assert.equal(opened, card.dataset.id);
-}
-w.document.getElementById('select-candidate-state').value = 'approved';
-w.renderCandidates();
-assert.equal(w.document.querySelectorAll('.candidate-card').length, 0);
-const result = {offline_renderer_verified:true, real_api_candidates:cards.length, browser_visually_verified:false};
-fs.writeFileSync(`${dir}/render_verified.json`, JSON.stringify(result, null, 2) + '\n');
+assert.equal(cards.length, 0);
+assert.match(w.document.getElementById('candidates-grid').textContent,/Diagnóstico de búsqueda y filtros/);
+const result = {offline_renderer_verified:true, historical_research_hidden:candidates.length, visible_cards:cards.length, browser_visually_verified:false};
+const output='reports/strategyquant_review_2026-12-03';fs.mkdirSync(output,{recursive:true});
+fs.writeFileSync(`${output}/render_verified.json`, JSON.stringify(result, null, 2) + '\n');
 console.log(JSON.stringify(result));
 dom.window.close();

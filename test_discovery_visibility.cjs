@@ -2,11 +2,11 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const {JSDOM}=require('jsdom');
-test('real card renderer shows research analysis without enabling approval actions',()=>{
+test('results show approvals only, including stale sessions and robustness filters',()=>{
   const source=fs.readFileSync('frontend/app.js','utf8');
   const start=source.indexOf('function renderCandidates()');
   const end=source.indexOf('// CANDIDATE DETAIL MODAL',start);
-  const dom=new JSDOM('<input type="checkbox" id="filter-wf"><input type="checkbox" id="filter-mv"><select id="select-candidate-state"><option value="all">Todos</option><option value="approved">Aprobados</option><option value="research">Estudio</option></select><div id="candidates-grid"></div>',{runScripts:'outside-only'});
+  const dom=new JSDOM('<div id="candidates-grid"></div>',{runScripts:'outside-only'});
   const w=dom.window;
   const workspace=fs.readFileSync('frontend/workspace.js','utf8');
   w.eval(workspace.slice(0,workspace.indexOf('window.explorationConfigError')));
@@ -17,20 +17,29 @@ test('real card renderer shows research analysis without enabling approval actio
   let opened='';w.openCandidateModal=id=>opened=id;
   w.eval(source.slice(start,end));w.renderCandidates();
   const doc=w.document;
-  assert.equal(doc.querySelectorAll('.candidate-card').length,2);
-  const research=doc.querySelector('[data-id=research]');
-  assert.match(research.textContent,/En estudio · DSR sin superar/);
-  assert.equal(research.querySelector('button[disabled]').disabled,true);
-  research.querySelector('.btn-card-action').click();assert.equal(opened,'research');
-  doc.getElementById('select-candidate-state').value='approved';w.renderCandidates();
   assert.equal(doc.querySelectorAll('.candidate-card').length,1);
   assert.equal(doc.querySelector('.candidate-card').dataset.id,'approved');
-  doc.getElementById('select-candidate-state').value='research';w.renderCandidates();
-  assert.equal(doc.querySelector('.candidate-card').dataset.id,'research');
-  w.state.filterWfOnly=true;doc.getElementById('filter-wf').checked=true;w.renderCandidates();
+  doc.querySelector('.btn-card-action').click();assert.equal(opened,'approved');
+  assert.equal(doc.querySelector('[data-id=research]'),null);
+  w.state.filterWfOnly=true;w.renderCandidates();
   assert.equal(doc.querySelectorAll('.candidate-card').length,0);
-  w.showResearchCandidates();
-  assert.equal(doc.querySelector('.candidate-card').dataset.id,'research');
-  assert.equal(doc.getElementById('filter-wf').checked,false);
+  assert.equal(w.state.filterWfOnly,true);
+  w.state.candidates[1].validation={walk_forward:{passed:true}};w.renderCandidates();
+  assert.equal(doc.querySelectorAll('.candidate-card').length,1);
+  w.state.filterWfOnly=false;w.state.candidates=[make('research',false)];w.renderCandidates();
+  assert.equal(doc.querySelectorAll('.candidate-card').length,0);
+  assert.match(doc.getElementById('candidates-grid').textContent,/Diagnóstico de búsqueda y filtros/);
+  assert.equal(doc.querySelector('button'),null);
+  assert.doesNotMatch(fs.readFileSync('frontend/index.html','utf8'),/select-candidate-state/);
+  dom.window.close();
+});
+
+test('polling requests only the approved API list',async()=>{
+  const source=fs.readFileSync('frontend/app.js','utf8');
+  const fn=source.slice(source.indexOf('async function fetchCandidates()'),source.indexOf('function changeCandidatesSort'));
+  const dom=new JSDOM('',{runScripts:'outside-only'});const w=dom.window;
+  let url;let rendered=false;w.state={};w.renderCandidates=()=>rendered=true;
+  w.fetch=async request=>{url=request;return {json:async()=>[]};};
+  w.eval(fn);await w.fetchCandidates();assert.equal(url,'/api/candidates');assert.equal(rendered,true);
   dom.window.close();
 });
