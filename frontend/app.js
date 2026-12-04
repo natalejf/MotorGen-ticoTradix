@@ -986,7 +986,12 @@ function renderCounters(data) {
   const progress=document.getElementById('engine-search-progress');
   if(progress)progress.textContent=`${data.tested_count||0} evaluados · ${Math.max(0,(data.tested_count||0)-(data.no_trade_count||0))} con operaciones · ${data.candidates_count||0} aprobados · ${data.research_count||0} en estudio · ${data.unique_tested_count??data.tested_count??0} hipótesis únicas.`;
   const nearest=document.getElementById('engine-nearest-trial'),trial=data.best_tested_candidate;
-  if(nearest){const m=trial?.metrics,c=data.classification||{};nearest.textContent=trial?`Más cercano a los filtros: ${trial.name} · ${trial.symbol}/${trial.timeframe} · Sharpe ${Number(m.sharpe_ratio).toFixed(2)} (mín. ${c.min_sharpe??0.6}) · PF ${Number(m.profit_factor).toFixed(2)} (mín. ${c.min_profit_factor??1.2}) · DSR ${Number(m.dsr).toFixed(3)} (mín. ${c.min_dsr??0.5}) · ${m.total_trades} operaciones. ${trial.failed_filters.length?'Incumple: '+trial.failed_filters.join(', '):'Cumple clasificación; esto no implica robustez validada.'}`:'';}
+  if(nearest){
+    const m=trial?.metrics,c=data.classification||{};
+    const benchmark=m?.dsr_benchmark_sharpe;
+    const dsrContext=benchmark!=null?` · Referente Sharpe para DSR 0,50: ${Number(benchmark).toFixed(2)}`:'';
+    nearest.textContent=trial?`Más cercano a los filtros: ${trial.name} · ${trial.symbol}/${trial.timeframe} · Sharpe ${Number(m.sharpe_ratio).toFixed(2)} (mín. ${c.min_sharpe??0.6}) · PF ${Number(m.profit_factor).toFixed(2)} (mín. ${c.min_profit_factor??1.2}) · DSR ${Number(m.dsr).toFixed(3)} (mín. ${c.min_dsr??0.5})${dsrContext} · ${m.total_trades} operaciones. ${trial.failed_filters.length?'Incumple: '+trial.failed_filters.join(', '):'Cumple clasificación; esto no implica robustez validada.'}`:'';
+  }
   const rejections=document.getElementById('engine-filter-rejections');
   if(rejections)rejections.replaceChildren(...Object.entries(data.rejection_counts||{}).sort((a,b)=>b[1]-a[1]).map(([name,count])=>{const li=document.createElement('li');li.textContent=`${name}: ${count} rechazos`;return li;}));
   document.getElementById('kpi-generation').textContent = `Gen ${data.current_generation || 0}`;
@@ -1240,7 +1245,7 @@ async function openCandidateModal(candidateId) {
     document.getElementById('modal-title').textContent = cand.strategy.name;
     const research=cand.passed_filters===false;
     const classificationNote=document.getElementById('modal-classification-status');
-    if(classificationNote)classificationNote.textContent=research?`EN ESTUDIO · Cumple los filtros básicos, pero no supera DSR (${Number(cand.metrics.dsr||0).toFixed(3)}). Puedes revisar reglas, operaciones, curva y validadores. No está aprobado para guardar o ejecutar.`:'Clasificación superada. Consulta por separado los resultados de robustez.';
+    if(classificationNote)classificationNote.textContent=research?`EN ESTUDIO · Cumple los filtros básicos, pero no supera DSR (${Number(cand.metrics.dsr||0).toFixed(3)}). ${cand.metrics.dsr_benchmark_sharpe!=null?`Sharpe ${Number(cand.metrics.sharpe_ratio).toFixed(2)} frente al referente DSR ${Number(cand.metrics.dsr_benchmark_sharpe).toFixed(2)} tras ${cand.metrics.dsr_trials} hipótesis; este referente corresponde a DSR 0,50. `:''}Puedes revisar reglas, operaciones, curva y validadores. No está aprobado para guardar o ejecutar.`:'Clasificación superada. Consulta por separado los resultados de robustez.';
     const dir = cand.strategy.direction || 'BOTH';
     const dirLbl = dir === 'LONG_ONLY' ? ' · Solo Compras' : dir === 'SHORT_ONLY' ? ' · Solo Ventas' : '';
     document.getElementById('modal-subtitle').textContent = `${cand.strategy.symbol} · ${cand.strategy.timeframe}${dirLbl} · Orden ${cand.strategy.entry_order_type || 'MARKET'} · Modo ${cand.strategy.exit_mode} · TN Score ${cand.metrics.tn_score}`;

@@ -1,0 +1,136 @@
+{
+  "runs": [
+    {
+      "name": "forex_h1",
+      "seconds": 152.4,
+      "evaluations": 1680,
+      "unique_hypotheses": 1426,
+      "approved": 0,
+      "retained_research": 2,
+      "observed_basic_metric_records": 2
+    },
+    {
+      "name": "forex_h1_constraint_selection",
+      "seconds": 177.2,
+      "evaluations": 1680,
+      "unique_hypotheses": 1291,
+      "approved": 0,
+      "retained_research": 20,
+      "observed_basic_metric_records": 73
+    },
+    {
+      "name": "forex_h1_final",
+      "seconds": 152.7,
+      "evaluations": 1680,
+      "unique_hypotheses": 1291,
+      "approved": 0,
+      "retained_research": 20,
+      "observed_basic_metric_records": 73
+    },
+    {
+      "name": "forex_m15",
+      "seconds": 350.6,
+      "evaluations": 1680,
+      "unique_hypotheses": 1283,
+      "approved": 0,
+      "retained_research": 5,
+      "observed_basic_metric_records": 5
+    },
+    {
+      "name": "forex_m30",
+      "seconds": 347.7,
+      "evaluations": 1680,
+      "unique_hypotheses": 1680,
+      "approved": 0,
+      "retained_research": 0,
+      "observed_basic_metric_records": 0
+    },
+    {
+      "name": "indices_daily",
+      "seconds": 34.9,
+      "evaluations": 1680,
+      "unique_hypotheses": 1443,
+      "approved": 0,
+      "retained_research": 20,
+      "observed_basic_metric_records": 17
+    },
+    {
+      "name": "indices_daily_constraint_selection",
+      "seconds": 48.5,
+      "evaluations": 1680,
+      "unique_hypotheses": 1445,
+      "approved": 0,
+      "retained_research": 20,
+      "observed_basic_metric_records": 78
+    },
+    {
+      "name": "metals_h4",
+      "seconds": 51.4,
+      "evaluations": 1680,
+      "unique_hypotheses": 1352,
+      "approved": 0,
+      "retained_research": 20,
+      "observed_basic_metric_records": 251
+    },
+    {
+      "name": "metals_h4_constraint_selection",
+      "seconds": 67.6,
+      "evaluations": 1680,
+      "unique_hypotheses": 1276,
+      "approved": 0,
+      "retained_research": 20,
+      "observed_basic_metric_records": 394
+    },
+    {
+      "name": "metals_h4_final",
+      "seconds": 55.8,
+      "evaluations": 1680,
+      "unique_hypotheses": 1276,
+      "approved": 0,
+      "retained_research": 20,
+      "observed_basic_metric_records": 394
+    },
+    {
+      "name": "metals_h4_sharpe_market_atr_valid",
+      "seconds": 62.5,
+      "evaluations": 1680,
+      "unique_hypotheses": 1325,
+      "approved": 0,
+      "retained_research": 20,
+      "observed_basic_metric_records": 318
+    },
+    {
+      "name": "mixed_h4",
+      "seconds": 63.1,
+      "evaluations": 1680,
+      "unique_hypotheses": 1680,
+      "approved": 0,
+      "retained_research": 6,
+      "observed_basic_metric_records": 6
+    },
+    {
+      "name": "nasdaq_h4_long_market_atr",
+      "seconds": 78.2,
+      "evaluations": 1680,
+      "unique_hypotheses": 1290,
+      "approved": 0,
+      "retained_research": 20,
+      "observed_basic_metric_records": 181
+    }
+  ],
+  "evaluations": 21840,
+  "fixed_bank": 450,
+  "total_evaluations": 22290,
+  "approved_at_end": 0,
+  "fixed_bank_profiles": {
+    "standard": 0,
+    "dsr_025": 0,
+    "dsr_010": 0,
+    "dsr_disabled": 0,
+    "strict_dsr_095": 0,
+    "win_rate_disabled": 0,
+    "exploratory_with_dsr": 0,
+    "exploratory_without_dsr": 2
+  },
+  "fixed_bank_no_winrate_no_dsr": 1
+}

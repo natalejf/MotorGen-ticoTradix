@@ -22,6 +22,15 @@ class ValidationSuite:
     # =========================================================================
     # 1. DEFLATED SHARPE RATIO (DSR)
     # =========================================================================
+    @staticmethod
+    def expected_max_sharpe(num_trials, sharpe_variance, benchmark_sharpe=0.):
+        """Selection benchmark, in the same units as the supplied variance."""
+        trials=max(1,int(num_trials))
+        if trials==1:return float(benchmark_sharpe)
+        gamma=0.5772156649
+        return float(benchmark_sharpe+np.sqrt(max(0.,sharpe_variance))*(
+            (1-gamma)*stats.norm.ppf(1-1/trials)+gamma*stats.norm.ppf(1-1/(trials*math.e))))
+
     def calculate_dsr(
         self,
         observed_sharpe: float,
@@ -60,13 +69,7 @@ class ValidationSuite:
             kurt = 3.0
 
         # Expected maximum Sharpe under null hypothesis of zero skill (Euler-Mascheroni constant ~ 0.5772)
-        euler_mascheroni = 0.5772156649
-        trials=max(1,int(num_trials))
-        expected_max_sharpe=benchmark_sharpe
-        if trials>1:
-            expected_max_sharpe += float(np.sqrt(variance)*(
-                (1-euler_mascheroni)*stats.norm.ppf(1-1/trials)+
-                euler_mascheroni*stats.norm.ppf(1-1/(trials*math.e))))
+        expected_max_sharpe=self.expected_max_sharpe(num_trials,variance,benchmark_sharpe)
 
         # Standard error of the observed Sharpe ratio under non-normality
         # Var[SR] = (1 - skew*SR + ((kurt - 1)/4)*SR^2) / (n - 1)

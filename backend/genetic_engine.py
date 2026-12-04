@@ -328,10 +328,7 @@ def _worker_df_for(strat: Strategy) -> pd.DataFrame:
     key = f"{strat.symbol}_{strat.timeframe}"
     if key in _WORKER_DFS:
         return _WORKER_DFS[key]
-    # fallback: first available frame (should not happen if parent built pairs right)
-    if _WORKER_DFS:
-        return next(iter(_WORKER_DFS.values()))
-    raise RuntimeError("Worker has no dataframes loaded")
+    raise RuntimeError(f"Sin histórico para {key}; no se sustituye por otro activo o temporalidad")
 
 
 def _worker_eval(payload: Tuple[Dict[str, Any], float]) -> Dict[str, Any]:
@@ -1139,6 +1136,31 @@ class GeneticEngine:
             base *= factor
         return base
 
+    @staticmethod
+    def classification_distance(metrics, config):
+        """Constraint-domination before Pareto: zero activity is not low risk.
+
+        DSR remains an admission filter, but is not a moving selection objective:
+        its benchmark changes as the search adds hypotheses.
+        """
+        deficits=[]
+        for metric,setting,default in (
+            ('total_trades','min_trades',50),('sharpe_ratio','min_sharpe',.6),
+            ('profit_factor','min_profit_factor',1.2),('win_rate_pct','min_win_rate',35),
+            ('total_return_usd','min_net_profit_usd',0)):
+            target=float(config.get(setting,default))
+            value=float(metrics.get(metric,0))
+            scale=max(abs(target),1.)
+            if metric=='total_return_usd':scale=max(abs(target),float(config.get('initial_deposit',10000))*.01,1.)
+            deficits.append(max(0.,(target-value)/scale))
+        maximum=float(config.get('max_drawdown',20))
+        deficits.append(max(0.,(float(metrics.get('max_drawdown_pct',0))-maximum)/max(abs(maximum),1.)))
+        if config.get('prop_firm_filter',False):
+            for metric,setting,default in (('max_daily_loss_pct','prop_firm_daily_loss_pct',4),('max_drawdown_pct','prop_firm_total_dd_pct',8)):
+                limit=float(config.get(setting,default))
+                deficits.append(max(0.,(float(metrics.get(metric,0))-limit)/max(abs(limit),1.)))
+        return sum(deficits)
+
     # =========================================================================
     # BATCH EVALUATION (serial or persistent parallel pool)
     # =========================================================================
@@ -1203,12 +1225,11 @@ class GeneticEngine:
                 self.log(f"⚠ Paralelo no disponible ({type(e).__name__}: {e}); usando serial.")
 
         results = []
-        fallback_df = next(iter(dfs_map.values())) if dfs_map else None
         for s in population:
             key = f"{s.symbol}_{s.timeframe}"
             df = dfs_map.get(key)
             if df is None:
-                df = fallback_df
+                raise RuntimeError(f"Sin histórico para {key}; no se sustituye por otro activo o temporalidad")
             htf_df = None
             if getattr(s, "mtf_timeframe", None):
                 htf_df = dfs_map.get(f"{s.symbol}_{s.mtf_timeframe}")
@@ -1312,6 +1333,7 @@ class GeneticEngine:
             approved.sort(key=lambda c:c['metrics'].get(objective,c['metrics'].get('tn_score',0)),reverse=True)
             research.sort(key=lambda c:(c['metrics'].get('dsr',0),c['metrics'].get('sharpe_ratio',0)),reverse=True)
             self.candidates_passed=approved[:max_candidates] if max_candidates else approved
+            self.accepted_count=len(self.candidates_passed)
             self.research_candidates=research[:min(30,max_candidates or 30)]
             self.best_candidate=self.candidates_passed[0] if self.candidates_passed else None
             retained={c['strategy']['id'] for c in self.candidates_passed+self.research_candidates}
@@ -1469,7 +1491,7 @@ class GeneticEngine:
             self.neural_edges.append({"source": p_id, "target": individual.id})
 
     def _remember_tested(self, strategy, metrics, passed):
-        fields=('total_trades','total_return_usd','sharpe_ratio','profit_factor','win_rate_pct','max_drawdown_pct','dsr')
+        fields=('total_trades','total_return_usd','sharpe_ratio','profit_factor','win_rate_pct','max_drawdown_pct','dsr','dsr_benchmark_sharpe')
         trial=dict(id=strategy.id,name=strategy.name,symbol=strategy.symbol,timeframe=strategy.timeframe,
             metrics={k:metrics.get(k,0) for k in fields},failed_filters=list(metrics.get('filter_failures',[])),classification_passed=bool(passed))
         def rank(value):
@@ -1506,6 +1528,9 @@ class GeneticEngine:
         m['dsr_basis']='daily_equity_returns'
         m['dsr_observations']=len(pnl_arr)
         m['dsr_trials']=max(len(all_tested_sharpes),2)
+        effective_variance=sharpe_var if sharpe_var>1e-15 else 252/max(len(pnl_arr)-1,1)
+        m['dsr_benchmark_sharpe']=round(validation_suite.expected_max_sharpe(m['dsr_trials'],effective_variance),4)
+        m['dsr_sharpe_variance']=sharpe_var
 
         prop_firm_filter = bool(cfg.get("prop_firm_filter", False))
         passes_prop_firm = True
@@ -1734,6 +1759,7 @@ class GeneticEngine:
 
             if not dfs_map:
                 raise RuntimeError("No se pudieron cargar datos para ningún par símbolo/timeframe.")
+            pairs=[(sym,tf) for sym,tf in pairs if f'{sym}_{tf}' in dfs_map]
 
             # --- K: Examen sorpresa (holdout): reservar el último tramo, invisible a la generación ---
             holdout_pct = max(0.0, min(50.0, float(config.get("holdout_pct", 0.0) or 0.0)))
@@ -1835,6 +1861,9 @@ class GeneticEngine:
                     if self.should_stop:
                         break
                     m = res.metrics
+                    # Process workers update their own serialized strategy, not
+                    # the parent chromosome used by evolutionary selection.
+                    individual.metrics = m
                     self._register_hypothesis(individual,m,all_tested_sharpes)
                     pnl_arr = res.daily_returns
                     passes, _dsr = self._classify(m, cls_cfg, all_tested_sharpes, pnl_arr)
@@ -2009,13 +2038,13 @@ class GeneticEngine:
                         total_front0 += sum(1 for r in ranks if r == 0)
                         order = sorted(
                             range(len(isl)),
-                            key=lambda idx: (ranks[idx], -crowdings[idx], -isl[idx].fitness),
+                            key=lambda idx: (self.classification_distance(isl[idx].metrics or {},config),ranks[idx], -crowdings[idx], -isl[idx].fitness),
                         )
                         ranked_isl = [isl[idx] for idx in order]
-                        rank_lookup = {id(isl[idx]): (ranks[idx], -crowdings[idx], -isl[idx].fitness) for idx in range(len(isl))}
+                        rank_lookup = {id(isl[idx]): (self.classification_distance(isl[idx].metrics or {},config),ranks[idx], -crowdings[idx], -isl[idx].fitness) for idx in range(len(isl))}
                     else:
-                        ranked_isl = sorted(isl, key=lambda x: x.fitness, reverse=True)
-                        rank_lookup = None
+                        ranked_isl = sorted(isl, key=lambda x: (self.classification_distance(x.metrics or {},config),-x.fitness))
+                        rank_lookup = {id(ind):(self.classification_distance(ind.metrics or {},config),-ind.fitness) for ind in isl}
 
                     isl_next: List[Strategy] = []
                     elite_n = max(1, int(isl_target_sz * 0.12))

@@ -149,6 +149,7 @@ class IndicatorEngine:
         avg_loss = loss.ewm(alpha=1.0 / period, min_periods=period, adjust=False).mean()
         rs = avg_gain / avg_loss.replace(0, np.nan)
         rsi_val = 100 - (100 / (1 + rs))
+        rsi_val = rsi_val.mask((avg_loss == 0) & (avg_gain > 0), 100.0)
         return rsi_val.fillna(50.0)
 
     def stochastic(self, df: pd.DataFrame, k_period: int = 14, d_period: int = 3) -> Tuple[pd.Series, pd.Series]:
