@@ -16,6 +16,7 @@ Implements:
 import math
 import copy
 import json
+import hashlib
 import time
 import random
 import threading
@@ -384,6 +385,9 @@ class GeneticEngine:
         self.candidates_passed: List[Dict[str, Any]] = []
         self.best_candidate: Optional[Dict[str, Any]] = None
         self.best_tested_candidate = None
+        self.research_candidates = []
+        self.tested_hypotheses = set()
+        self.candidate_returns = {}
         self.log_messages: List[str] = []
 
         # 3D Neural Explorer Tree (Nodes and Axons)
@@ -417,6 +421,9 @@ class GeneticEngine:
             self.candidates_passed = []
             self.best_candidate = None
             self.best_tested_candidate = None
+            self.research_candidates = []
+            self.tested_hypotheses = set()
+            self.candidate_returns = {}
             self.log_messages = []
             self.neural_nodes = []
             self.neural_edges = []
@@ -1228,8 +1235,9 @@ class GeneticEngine:
         self.reset_state()
         self.last_config = copy.deepcopy(config)
         if resume_candidates:
-            self.candidates_passed = copy.deepcopy(resume_candidates)
-            self.best_candidate = self.candidates_passed[0]
+            self.candidates_passed = copy.deepcopy([c for c in resume_candidates if c.get('passed_filters') is not False])
+            self.research_candidates = copy.deepcopy([c for c in resume_candidates if c.get('passed_filters') is False])[:30]
+            self.best_candidate = self.candidates_passed[0] if self.candidates_passed else None
         self.is_running = True
         self.should_stop = False
 
@@ -1243,6 +1251,71 @@ class GeneticEngine:
     def stop_exploration(self):
         self.should_stop = True
         self.log("⏹ Detención solicitada por el usuario. Finalizando ronda actual...")
+
+    @staticmethod
+    def hypothesis_key(strategy):
+        parameters=strategy.to_dict()
+        for field in ('id','name','metrics','fitness','generation','parent_ids'):
+            parameters.pop(field,None)
+        for side in ('buy_conditions','sell_conditions'):
+            parameters[side]=sorted(parameters.get(side,[]),key=lambda c:json.dumps(c,sort_keys=True))
+        return hashlib.sha256(json.dumps(parameters,sort_keys=True,allow_nan=False).encode()).hexdigest()
+
+    def _register_hypothesis(self,strategy,metrics,sharpes):
+        key=self.hypothesis_key(strategy)
+        if key not in self.tested_hypotheses:
+            self.tested_hypotheses.add(key)
+            sharpes.append(metrics['sharpe_ratio'])
+
+    def _keep_research_candidate(self,individual,res,m,objective,max_candidates):
+        # Preserve useful discoveries for inspection, without passing DSR or
+        # making them available to execution, batch saves or portfolios.
+        if (set(m.get('filter_failures',[]))!={'DSR'} or not res.trades
+                or len(res.trades)!=int(m['total_trades'])):
+            return
+        key=self.hypothesis_key(individual)
+        entry=dict(strategy=individual.to_dict(),metrics=copy.deepcopy(m),equity_curve=res.equity_curve,
+            sparkline=[e['equity'] for e in res.equity_curve[::max(1,len(res.equity_curve)//25)]],
+            trades=res.trades,trades_sample=res.trades[:15],trades_complete=len(res.trades)==int(m['total_trades']),
+            audit=getattr(res,'audit',{}),rules_desc=individual.to_human_description(),
+            indicators_used=individual.get_used_indicators(),passed_filters=False,
+            discovery_status='RESEARCH',rejection_reasons=list(m['filter_failures']),hypothesis_key=key)
+        limit=min(30,max_candidates or 30)
+        with self.lock:
+            self.candidate_returns[individual.id]=np.asarray(getattr(res,'daily_returns',[]),dtype=float)
+            self.research_candidates=[c for c in self.research_candidates if c.get('hypothesis_key')!=key]
+            self.research_candidates.append(entry)
+            self.research_candidates.sort(key=lambda c:(c['metrics'].get('dsr',0),c['metrics'].get('sharpe_ratio',0)),reverse=True)
+            del self.research_candidates[limit:]
+            retained={c['strategy']['id'] for c in self.candidates_passed+self.research_candidates}
+            self.candidate_returns={k:v for k,v in self.candidate_returns.items() if k in retained}
+
+    def _refresh_discoveries(self,cfg,sharpes,objective,max_candidates):
+        """Recheck retained discoveries against the updated unique-trial budget."""
+        with self.lock:
+            approved=[];research=[]
+            for entry in self.candidates_passed+self.research_candidates:
+                returns=self.candidate_returns.get(entry['strategy']['id'])
+                if returns is None or len(returns)==0:
+                    (research if entry.get('passed_filters') is False else approved).append(entry)
+                    continue
+                passed,_=self._classify(entry['metrics'],cfg,sharpes,returns)
+                entry['passed_filters']=passed
+                entry['discovery_status']='APPROVED' if passed else 'RESEARCH'
+                entry['rejection_reasons']=list(entry['metrics']['filter_failures'])
+                entry['strategy']['metrics']=copy.deepcopy(entry['metrics'])
+                if passed:approved.append(entry)
+                elif set(entry['metrics']['filter_failures'])=={'DSR'}:research.append(entry)
+                if self.best_tested_candidate and self.best_tested_candidate['id']==entry['strategy']['id']:
+                    self.best_tested_candidate.update(classification_passed=passed,failed_filters=entry['rejection_reasons'])
+                    self.best_tested_candidate['metrics']={k:entry['metrics'].get(k,0) for k in self.best_tested_candidate['metrics']}
+            approved.sort(key=lambda c:c['metrics'].get(objective,c['metrics'].get('tn_score',0)),reverse=True)
+            research.sort(key=lambda c:(c['metrics'].get('dsr',0),c['metrics'].get('sharpe_ratio',0)),reverse=True)
+            self.candidates_passed=approved[:max_candidates] if max_candidates else approved
+            self.research_candidates=research[:min(30,max_candidates or 30)]
+            self.best_candidate=self.candidates_passed[0] if self.candidates_passed else None
+            retained={c['strategy']['id'] for c in self.candidates_passed+self.research_candidates}
+            self.candidate_returns={k:v for k,v in self.candidate_returns.items() if k in retained}
 
     def _ingest_result(
         self,
@@ -1290,11 +1363,15 @@ class GeneticEngine:
                 "indicator_instances": [dict(indicator=c.indicator,params=copy.deepcopy(c.params)) for c in {self._instance_key(c):c for c in individual.buy_conditions+individual.sell_conditions}.values()],
                 "signature": sig,
                 "perf_sig": perf_sig,
-                "passed_filters": True
+                "passed_filters": True,
+                "discovery_status": "APPROVED",
+                "hypothesis_key": self.hypothesis_key(individual),
             }
             cand_score = m.get(objective, m.get("tn_score", 0.0))
             replacement_message=None
             with self.lock:
+                self.candidate_returns[individual.id]=np.asarray(getattr(res,'daily_returns',[]),dtype=float)
+                self.research_candidates=[c for c in self.research_candidates if c.get('hypothesis_key')!=candidate_entry['hypothesis_key']]
                 if max_candidates is None or len(self.candidates_passed) < max_candidates:
                     self.accepted_count += 1
                     self.candidates_passed.append(candidate_entry)
@@ -1368,6 +1445,7 @@ class GeneticEngine:
                 self.log(f"★ NUEVO LÍDER: Algo {individual.id[-4:].upper()} | TN Score: {m['tn_score']} | Net Profit: +${m['total_return_usd']:,.2f} | WR: {m['win_rate_pct']}% | Trades: {m['total_trades']}")
         else:
             self.discarded_count += 1
+            self._keep_research_candidate(individual,res,m,objective,max_candidates)
 
         # Neural node
         angle = (ind_idx / max(pop_size, 1)) * 2 * math.pi
@@ -1757,7 +1835,7 @@ class GeneticEngine:
                     if self.should_stop:
                         break
                     m = res.metrics
-                    all_tested_sharpes.append(m["sharpe_ratio"])
+                    self._register_hypothesis(individual,m,all_tested_sharpes)
                     pnl_arr = res.daily_returns
                     passes, _dsr = self._classify(m, cls_cfg, all_tested_sharpes, pnl_arr)
                     if m['total_trades']==0:self.no_trade_count+=1
@@ -1834,7 +1912,9 @@ class GeneticEngine:
                         population, dfs_map, initial_deposit, bt_kwargs,
                         parallel_workers, executor=persistent_pool
                     )
-                    return handle_results(population,results,gen)
+                    evaluated=handle_results(population,results,gen)
+                    self._refresh_discoveries(cls_cfg,all_tested_sharpes,objective,max_candidates)
+                    return evaluated
                 evaluated=[]
                 for index,individual in enumerate(population):
                     if self.should_stop:break
@@ -1842,6 +1922,7 @@ class GeneticEngine:
                     evaluated.extend(handle_results([individual],results,gen,offset=index,total=len(population)))
                     if search_mode=='random':
                         self.progress_pct=round(100*self.tested_count/max(num_combinations,1),1)
+                self._refresh_discoveries(cls_cfg,all_tested_sharpes,objective,max_candidates)
                 return evaluated
 
             max_candidates = config.get("max_candidates", None)
@@ -2023,12 +2104,15 @@ class GeneticEngine:
                 "no_trade_count": self.no_trade_count,
                 "rejection_counts": dict(self.rejection_counts),
                 "discarded_count": self.discarded_count,
-                "accepted_count": self.accepted_count,
+                "accepted_count": len(self.candidates_passed),
                 "candidates_count": len(self.candidates_passed),
+                "research_count": len(self.research_candidates),
+                "discovered_count": len(self.candidates_passed)+len(self.research_candidates),
+                "unique_tested_count": len(self.tested_hypotheses),
                 "best_sharpe": round(best_sharpe, 2),
                 "avg_sharpe": round(avg_sharpe, 2),
                 "avg_win_rate": round(avg_win_rate, 1),
-                "best_candidate": self.best_candidate,
+                "best_candidate": {k:copy.deepcopy(v) for k,v in self.best_candidate.items() if k not in ('trades','trades_sample','equity_curve')} if self.best_candidate else None,
                 "best_tested_candidate": copy.deepcopy(self.best_tested_candidate),
                 "classification": {k:getattr(self,'last_config',{}).get(k,v) for k,v in
                     dict(min_sharpe=.6,min_dsr=.5,min_trades=50,min_profit_factor=1.2,min_win_rate=35,max_drawdown=20,min_net_profit_usd=0).items()},
@@ -2043,13 +2127,15 @@ class GeneticEngine:
                 "pareto_front_size": int(self.pareto_front_size),
             }
 
-    def get_candidates(self) -> List[Dict[str, Any]]:
+    def get_candidates(self,include_research=False) -> List[Dict[str, Any]]:
         with self.lock:
-            return copy.deepcopy(self.candidates_passed)
+            return copy.deepcopy(self.candidates_passed+(self.research_candidates if include_research else []))
 
     def clear_candidates(self):
         with self.lock:
             self.candidates_passed.clear()
+            self.research_candidates.clear()
+            self.candidate_returns.clear()
             self.tested_count = 0
             self.discarded_count = 0
             self.best_candidate = None

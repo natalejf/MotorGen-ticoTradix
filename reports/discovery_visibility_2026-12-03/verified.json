@@ -1,0 +1,118 @@
+{
+  "tested": 650,
+  "unique_hypotheses": 547,
+  "research": 3,
+  "approved": 0,
+  "visible_cards": 3,
+  "detail_id": "strat_g14_1365",
+  "detail_status": "RESEARCH",
+  "complete_trades": 135,
+  "equity_points": 722,
+  "metrics": {
+    "initial_capital": 10000.0,
+    "final_balance": 11684.28,
+    "total_return_usd": 1684.28,
+    "total_return_pct": 16.84,
+    "cagr_pct": 1.57,
+    "sharpe_ratio": 0.87,
+    "sortino_ratio": 1.51,
+    "calmar_ratio": 0.62,
+    "max_drawdown_usd": 293.24,
+    "max_drawdown_pct": 2.53,
+    "total_trades": 135,
+    "win_rate_pct": 38.5,
+    "profit_factor": 1.94,
+    "expectancy_usd": 12.48,
+    "recovery_factor": 5.74,
+    "max_consecutive_wins": 6,
+    "max_consecutive_losses": 6,
+    "max_daily_loss_pct": 0.59,
+    "tn_score": 37.8,
+    "dsr": 0.151,
+    "dsr_basis": "daily_equity_returns",
+    "dsr_observations": 3040,
+    "dsr_trials": 547,
+    "filter_failures": [
+      "DSR"
+    ]
+  },
+  "audit": {
+    "version": 2,
+    "scope": "main_backtest",
+    "timing": "bar_close_next_open",
+    "data": {
+      "first_bar": "2016-12-05 04:00:00+00:00",
+      "last_bar": "2026-12-02 20:00:00+00:00",
+      "bars": 15484,
+      "source": "stratix_package",
+      "revision": "2d215b6a33b24e3d84251635f732aef3",
+      "source_files": {
+        "1h": {
+          "file": "snapshots/2d215b6a33b24e3d84251635f732aef3/1h.parquet",
+          "bars": 56010,
+          "start": "2016-12-05 07:00:00+00:00",
+          "end": "2026-12-02 23:00:00+00:00",
+          "bytes": 2254901,
+          "sha256": "33b6ce64f42f9e7f2f80e7b2ef7605b38bbceedae0976c3f39a28969223ee0c3"
+        },
+        "4h": {
+          "file": "snapshots/2d215b6a33b24e3d84251635f732aef3/4h.parquet",
+          "bars": 15484,
+          "start": "2016-12-05 04:00:00+00:00",
+          "end": "2026-12-02 20:00:00+00:00",
+          "bytes": 582488,
+          "sha256": "b8cd0ec61a12865fdbcf0b4527addb5859b9760ea47d2c9324fe65b52ba1f96c"
+        },
+        "1d": {
+          "file": "snapshots/2d215b6a33b24e3d84251635f732aef3/1d.parquet",
+          "bars": 3040,
+          "start": "2016-12-05 00:00:00+00:00",
+          "end": "2026-12-02 00:00:00+00:00",
+          "bytes": 125853,
+          "sha256": "c14938ce8753eb1f1413d60a018694dc99d604015d3e96fcc76bf0209d7b91da"
+        }
+      },
+      "timezone": "UTC"
+    },
+    "higher_timeframe_data": null,
+    "metrics_method": "daily_close_equity_252",
+    "execution_model_version": 2,
+    "statistical_returns_basis": "daily_equity_returns",
+    "statistical_returns_count": 3040,
+    "drawdown_basis": "bar_close_mark_to_market",
+    "execution_fidelity": "ohlc_approximation",
+    "ohlc_dynamic_stops": "update_at_open_from_completed_bars",
+    "chart_sampling": "per_bucket_equity_extrema",
+    "full_equity_observations": 15484,
+    "chart_observations": 722,
+    "model_limitations": [
+      "OHLC does not establish the actual intrabar price path",
+      "Synthetic paths are not real ticks",
+      "OHLC trailing and breakeven ordering is approximate; broker execution is not certified"
+    ],
+    "effective_costs": {
+      "spread_price": 1.0,
+      "slippage_price": 0.5,
+      "pip_size": 1.0,
+      "point_value": 1.0
+    },
+    "backtest_settings": {
+      "initial_deposit": 10000.0,
+      "custom_spread_pips": null,
+      "custom_slippage_pips": 0.5,
+      "commission_per_lot": 5.0,
+      "swap_long_per_lot": 0.0,
+      "swap_short_per_lot": 0.0,
+      "modeling_mode": "ohlc"
+    },
+    "trade_count": 135,
+    "trades_recorded": 135,
+    "complete": true,
+    "timestamp_precision": "bar_only",
+    "execution_verified_in_broker": false,
+    "closed_trade_pnl_usd": 1684.29,
+    "balance_change_usd": 1684.28
+  },
+  "browser_visually_verified": false,
+  "local_api_verified": true
+}

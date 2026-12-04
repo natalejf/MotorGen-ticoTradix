@@ -162,7 +162,7 @@ def install_routes(app, engine, config_model):
         config = req.config or getattr(engine, 'last_config', {})
         config = config_model(**config).model_dump()
         with engine.lock:
-            candidates = copy.deepcopy(engine.candidates_passed)
+            candidates = copy.deepcopy(engine.candidates_passed+getattr(engine,'research_candidates',[]))
             status = {k: getattr(engine, k) for k in ('tested_count', 'discarded_count', 'accepted_count',
                                                       'current_generation', 'progress_pct', 'total_combinations')}
         key = uuid.uuid4().hex
@@ -194,7 +194,8 @@ def install_routes(app, engine, config_model):
         record = read_record('sessions', key)
         engine.reset_state()
         with engine.lock:
-            engine.candidates_passed = copy.deepcopy(record['candidates'])
+            engine.candidates_passed = copy.deepcopy([c for c in record['candidates'] if c.get('passed_filters') is not False])
+            engine.research_candidates = copy.deepcopy([c for c in record['candidates'] if c.get('passed_filters') is False])[:30]
             for k, v in record['state'].items():
                 setattr(engine, k, v)
             engine.best_candidate = engine.candidates_passed[0] if engine.candidates_passed else None

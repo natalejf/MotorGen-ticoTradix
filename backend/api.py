@@ -229,6 +229,8 @@ def save_strategy(req: SaveStrategyRequest):
     
     if not cand:
         raise HTTPException(status_code=404, detail="Estrategia no encontrada.")
+    if cand.get('passed_filters') is False:
+        raise HTTPException(409,'Algoritmo en estudio: no supera la clasificación y no puede guardarse como aprobado.')
     
     sym = cand.get("strategy", {}).get("symbol", "N/A")
     tf = cand.get("strategy", {}).get("timeframe", "1h")
@@ -629,9 +631,10 @@ def get_engine_status():
 def get_candidates(
     symbol: Optional[str] = None,
     wf_only: bool = False,
-    multiverse_only: bool = False
+    multiverse_only: bool = False,
+    include_research: bool = False,
 ):
-    candidates = genetic_engine.get_candidates()
+    candidates = genetic_engine.get_candidates(include_research=True) if include_research else genetic_engine.get_candidates()
     
     # Filter by symbol
     if symbol and symbol != "ALL":
@@ -644,11 +647,11 @@ def get_candidates(
         candidates = [c for c in candidates if c.get("validation", {}).get("multiverse", {}).get("passed") is True]
 
     from backend.trade_history import summary
-    return [summary(c) for c in candidates]
+    return [{k:v for k,v in summary(c).items() if not(include_research and k=='equity_curve')} for c in candidates]
 
 @app.get("/api/candidate/{candidate_id}")
 def get_candidate_detail(candidate_id: str):
-    for candidate in genetic_engine.get_candidates():
+    for candidate in genetic_engine.get_candidates(include_research=True):
         if candidate['strategy']['id']==candidate_id:return candidate
     try:
         rec=StrategyRecord.load(candidate_id)
@@ -710,7 +713,7 @@ class ValidateCandidateRequest(BaseModel):
 def validate_candidate(candidate_id: str, req: Optional[ValidateCandidateRequest] = None):
     """Runs full Walk-Forward (validation/reoptimization), Multiverse (score+regimes) and Prop Firm sims."""
     options = req or ValidateCandidateRequest()
-    candidates = genetic_engine.get_candidates()
+    candidates = genetic_engine.get_candidates(include_research=True)
     target_c = next((c for c in candidates if c["strategy"]["id"] == candidate_id), None)
     is_from_disk = False
     rec = None
@@ -779,7 +782,7 @@ def validate_candidate(candidate_id: str, req: Optional[ValidateCandidateRequest
         rec.save(folder=rec.data.get("folder", "General"))
     else:
         with genetic_engine.lock:
-            for c in genetic_engine.candidates_passed:
+            for c in genetic_engine.candidates_passed+genetic_engine.research_candidates:
                 if c["strategy"]["id"] == candidate_id:
                     c["validation"] = validation_data
                     break

@@ -1,0 +1,35 @@
+{
+  "symbols": [
+    "NASDAQ",
+    "XAGUSD",
+    "USDCAD"
+  ],
+  "timeframes": [
+    "4h"
+  ],
+  "search_mode": "genetic",
+  "start_date": "2016-12-03",
+  "end_date": "2026-12-02",
+  "infinite_mode": false,
+  "generations": 24,
+  "population_size": 48,
+  "min_dsr": 0.5,
+  "risk_per_trade_pct": 0.5,
+  "max_candidates": 12,
+  "validate_during_exploration": false,
+  "enabled_indicators": [
+    "EMA",
+    "SMA",
+    "RSI",
+    "MACD",
+    "ATR",
+    "ADX",
+    "BOLLINGER",
+    "CCI",
+    "STOCHASTIC"
+  ],
+  "averaging_config": {
+    "enabled": false
+  },
+  "parallel_workers": 0
+}

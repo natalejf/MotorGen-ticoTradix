@@ -1,0 +1,73 @@
+{
+  "is_running": false,
+  "search_mode": "genetic",
+  "current_generation": 211,
+  "progress_pct": 86.7,
+  "total_combinations": 1658880000000,
+  "tested_count": 6326,
+  "no_trade_count": 553,
+  "rejection_counts": {
+    "Beneficio": 3148,
+    "Sharpe": 5197,
+    "Profit factor": 3953,
+    "DSR": 6326,
+    "Win rate": 3264,
+    "Operaciones": 3349,
+    "Drawdown": 1926
+  },
+  "discarded_count": 6326,
+  "accepted_count": 0,
+  "candidates_count": 0,
+  "best_sharpe": 0.0,
+  "avg_sharpe": 0.0,
+  "avg_win_rate": 0.0,
+  "best_candidate": null,
+  "best_tested_candidate": {
+    "id": "strat_g44_6695",
+    "name": "Algo 1761 (NASDAQ 1h)",
+    "symbol": "NASDAQ",
+    "timeframe": "1h",
+    "metrics": {
+      "total_trades": 86,
+      "total_return_usd": 2332.04,
+      "sharpe_ratio": 0.66,
+      "profit_factor": 1.69,
+      "win_rate_pct": 54.7,
+      "max_drawdown_pct": 3.54,
+      "dsr": 0.0
+    },
+    "failed_filters": [
+      "DSR"
+    ],
+    "classification_passed": false
+  },
+  "classification": {
+    "min_sharpe": 0.6,
+    "min_dsr": 0.5,
+    "min_trades": 50,
+    "min_profit_factor": 1.2,
+    "min_win_rate": 35.0,
+    "max_drawdown": 20.0,
+    "min_net_profit_usd": 0.0
+  },
+  "log_messages": [
+    "🏝 Migración entre 3 islas (gen 205) | Mutación: 70%",
+    "--- Generación 206 (Modo Infinito) ---",
+    "--- Generación 207 (Modo Infinito) ---",
+    "--- Generación 208 (Modo Infinito) ---",
+    "--- Generación 209 (Modo Infinito) ---",
+    "--- Generación 210 (Modo Infinito) ---",
+    "🏝 Migración entre 3 islas (gen 210) | Mutación: 70%",
+    "--- Generación 211 (Modo Infinito) ---",
+    "⏹ Detención solicitada por el usuario. Finalizando ronda actual...",
+    "⏹ Exploración finalizada. Total creadas: 6326 | Descartadas: 6326 | Aprobadas: 0."
+  ],
+  "neural_nodes_count": 6326,
+  "numba_enabled": true,
+  "evals_per_sec": 0.3,
+  "mutation_rate": 0.7,
+  "stagnation_gens": 17,
+  "islands_count": 3,
+  "pareto_enabled": true,
+  "pareto_front_size": 11
+}

@@ -984,7 +984,7 @@ function updateUIExecutionState(running) {
 
 function renderCounters(data) {
   const progress=document.getElementById('engine-search-progress');
-  if(progress)progress.textContent=`${data.tested_count||0} evaluados · ${Math.max(0,(data.tested_count||0)-(data.no_trade_count||0))} con operaciones · ${data.candidates_count||0} aprobados.`;
+  if(progress)progress.textContent=`${data.tested_count||0} evaluados · ${Math.max(0,(data.tested_count||0)-(data.no_trade_count||0))} con operaciones · ${data.candidates_count||0} aprobados · ${data.research_count||0} en estudio · ${data.unique_tested_count??data.tested_count??0} hipótesis únicas.`;
   const nearest=document.getElementById('engine-nearest-trial'),trial=data.best_tested_candidate;
   if(nearest){const m=trial?.metrics,c=data.classification||{};nearest.textContent=trial?`Más cercano a los filtros: ${trial.name} · ${trial.symbol}/${trial.timeframe} · Sharpe ${Number(m.sharpe_ratio).toFixed(2)} (mín. ${c.min_sharpe??0.6}) · PF ${Number(m.profit_factor).toFixed(2)} (mín. ${c.min_profit_factor??1.2}) · DSR ${Number(m.dsr).toFixed(3)} (mín. ${c.min_dsr??0.5}) · ${m.total_trades} operaciones. ${trial.failed_filters.length?'Incumple: '+trial.failed_filters.join(', '):'Cumple clasificación; esto no implica robustez validada.'}`:'';}
   const rejections=document.getElementById('engine-filter-rejections');
@@ -994,13 +994,14 @@ function renderCounters(data) {
   document.getElementById('kpi-discarded').textContent = (data.discarded_count || 0).toLocaleString();
   const rejectionDetail=document.getElementById('kpi-rejection-detail');
   if(rejectionDetail){const top=Object.entries(data.rejection_counts||{}).sort((a,b)=>b[1]-a[1]).slice(0,2).map(([name,count])=>`${name}: ${count}`);rejectionDetail.textContent=[data.no_trade_count?`Sin operaciones: ${data.no_trade_count}`:'',...top].filter(Boolean).join(' · ');}
-  document.getElementById('kpi-candidates').textContent = (data.accepted_count || data.candidates_count || 0).toLocaleString();
+  document.getElementById('kpi-candidates').textContent = (data.candidates_count ?? data.accepted_count ?? 0).toLocaleString();
+  const researchKpi=document.getElementById('kpi-research');if(researchKpi)researchKpi.textContent=`${data.research_count||0} en estudio`;
   document.getElementById('kpi-best-sharpe').textContent = (data.best_sharpe || 0).toFixed(2);
   document.getElementById('kpi-avg-winrate').textContent = `${(data.avg_win_rate || 0).toFixed(1)}%`;
   
   const resultsBadge = document.getElementById('results-count-badge');
   if (resultsBadge) {
-    resultsBadge.textContent = `${data.candidates_count || 0} Algoritmos Aprobados`;
+    resultsBadge.textContent = `${data.candidates_count || 0} Algoritmos Aprobados${data.research_count?` · ${data.research_count} en estudio`:""}`;
   }
 
   const speedEl = document.getElementById('kpi-engine-speed');
@@ -1032,7 +1033,7 @@ function renderActivityLogs(logs) {
 
 async function fetchCandidates() {
   try {
-    const res = await fetch('/api/candidates');
+    const res = await fetch('/api/candidates?include_research=true');
     const data = await res.json();
     state.candidates = data;
     renderCandidates();
@@ -1052,6 +1053,9 @@ function renderCandidates() {
   if (!container) return;
 
   let list = [...state.candidates];
+  const candidateState=document.getElementById('select-candidate-state')?.value||'all';
+  if(candidateState==='approved')list=list.filter(c=>c.passed_filters!==false);
+  if(candidateState==='research')list=list.filter(c=>c.passed_filters===false);
 
   if (state.filterWfOnly) {
     list = list.filter(c => c.validation?.walk_forward?.passed === true);
@@ -1088,8 +1092,9 @@ function renderCandidates() {
     container.innerHTML = `
       <div class="col-span-full py-16 text-center text-[#71717a]">
         <div class="text-3xl mb-3">⚙️</div>
-        <div class="text-sm font-medium text-white mb-1">Sin algoritmos aprobados todavía</div>
+        <div class="text-sm font-medium text-white mb-1">Sin algoritmos en esta vista todavía</div>
         <div class="text-xs">${state.filterWfOnly||state.filterMultiverseOnly?'Ningún candidato supera los validadores seleccionados. Los pendientes y no evaluados quedan ocultos. En exploración solo se validan los Top N configurados.':'El motor evalúa combinaciones continuas. Las que cumplan Clasificación aparecerán aquí automáticamente.'}</div>
+        ${state.candidates.some(c=>c.passed_filters===false)?'<button type="button" class="btn-secondary text-xs mt-3" onclick="showResearchCandidates()">Mostrar candidatos en estudio</button>':''}
       </div>
     `;
     return;
@@ -1099,7 +1104,8 @@ function renderCandidates() {
     const m = cand.metrics;
     const s = cand.strategy;
     const rank = idx + 1;
-    const isLead = rank === 1;
+    const isResearch=cand.passed_filters===false;
+    const isLead = rank === 1&&!isResearch;
 
     // Sparkline SVG path calculation
     const spark = cand.sparkline || [];
@@ -1121,6 +1127,7 @@ function renderCandidates() {
 
     return `
       <div class="candidate-card group" data-id="${s.id}">
+        <div class="mb-2"><span class="tn-badge text-[10px]" ${isResearch?'style="color:#c9ae78;border-color:#5e5034"':''}>${isResearch?'En estudio · DSR sin superar':'Clasificación superada'}</span></div>
         <!-- Top Card Row -->
         <div class="flex items-center justify-between mb-2">
           <div class="flex items-center gap-2">
@@ -1186,7 +1193,7 @@ function renderCandidates() {
             <span class="text-[11px] font-medium">Ver análisis completo</span>
             <span class="group-hover:translate-x-1 transition-transform">→</span>
           </button>
-          <button type="button" onclick="event.stopPropagation(); saveSingleStrategy('${s.id}')" class="text-[11px] py-1 px-2.5 rounded bg-[#16161c] hover:bg-white hover:text-black border border-[#2a2a34] text-white transition-all" title="Guardar estrategia en Mis Algoritmos">
+          <button type="button" ${isResearch?'disabled':''} onclick="event.stopPropagation(); saveSingleStrategy('${s.id}')" class="text-[11px] py-1 px-2.5 rounded bg-[#16161c] hover:bg-white hover:text-black border border-[#2a2a34] text-white transition-all disabled:opacity-40" title="${isResearch?'Requiere superar la clasificación para guardar como aprobado':'Guardar estrategia en Mis Algoritmos'}">
             💾 Guardar
           </button>
         </div>
@@ -1201,6 +1208,13 @@ function renderCandidates() {
       openCandidateModal(candId);
     });
   });
+}
+
+function showResearchCandidates(){
+  state.filterWfOnly=false;state.filterMultiverseOnly=false;
+  const selected=document.getElementById('select-candidate-state');if(selected)selected.value='research';
+  for(const id of ['filter-wf','filter-mv']){const input=document.getElementById(id);if(input)input.checked=false;}
+  renderCandidates();
 }
 
 // ============================================================================
@@ -1224,6 +1238,9 @@ async function openCandidateModal(candidateId) {
 
     // Populate titles
     document.getElementById('modal-title').textContent = cand.strategy.name;
+    const research=cand.passed_filters===false;
+    const classificationNote=document.getElementById('modal-classification-status');
+    if(classificationNote)classificationNote.textContent=research?`EN ESTUDIO · Cumple los filtros básicos, pero no supera DSR (${Number(cand.metrics.dsr||0).toFixed(3)}). Puedes revisar reglas, operaciones, curva y validadores. No está aprobado para guardar o ejecutar.`:'Clasificación superada. Consulta por separado los resultados de robustez.';
     const dir = cand.strategy.direction || 'BOTH';
     const dirLbl = dir === 'LONG_ONLY' ? ' · Solo Compras' : dir === 'SHORT_ONLY' ? ' · Solo Ventas' : '';
     document.getElementById('modal-subtitle').textContent = `${cand.strategy.symbol} · ${cand.strategy.timeframe}${dirLbl} · Orden ${cand.strategy.entry_order_type || 'MARKET'} · Modo ${cand.strategy.exit_mode} · TN Score ${cand.metrics.tn_score}`;
@@ -1281,10 +1298,12 @@ async function openCandidateModal(candidateId) {
     // Setup Save & Export buttons
     const saveBtn = document.getElementById('btn-save-strategy');
     if (saveBtn) {
+      saveBtn.disabled=research;
       saveBtn.onclick = () => saveSingleStrategy(cand.strategy.id);
     }
     const exportJsonBtn = document.getElementById('btn-export-json');
     if (exportJsonBtn) {
+      exportJsonBtn.disabled=research;
       exportJsonBtn.onclick = () => window.open(`/api/candidate/${cand.strategy.id}/export/json`, '_blank');
     }
 
@@ -1645,6 +1664,7 @@ state.savedBatchFilter = 'ALL';
 state.savedStrategiesViewMode = 'folders';
 
 async function saveSingleStrategy(strategyId) {
+  if(state.candidates?.some(c=>c.strategy.id===strategyId&&c.passed_filters===false)){alert('Algoritmo en estudio: requiere superar la clasificación antes de guardar como aprobado.');return;}
   try {
     const defaultFolder = state.selectedSymbol ? `Lote_${state.selectedSymbol}` : 'General';
     const answer = prompt('Carpeta / Lote donde guardar esta estrategia:', defaultFolder);
@@ -1687,7 +1707,8 @@ async function deleteSavedStrategy(strategyId) {
 window.deleteSavedStrategy = deleteSavedStrategy;
 
 async function saveAllApprovedBatch() {
-  if (!state.candidates || state.candidates.length === 0) {
+  const approved=(state.candidates||[]).filter(c=>c.passed_filters!==false);
+  if (approved.length === 0) {
     alert('No hay algoritmos aprobados en los resultados aún para guardar.');
     return;
   }
@@ -1697,7 +1718,7 @@ async function saveAllApprovedBatch() {
   const dateStr = new Date().toISOString().slice(0, 10);
   const timeStr = new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'}).replace(':', '');
   const defaultBatch = `Lote_${sym}_${tf}_${dateStr}_${timeStr}`;
-  const answer = prompt(`Nombre de la Carpeta / Lote para guardar las ${state.candidates.length} estrategias aprobadas:`, defaultBatch);
+  const answer = prompt(`Nombre de la Carpeta / Lote para guardar las ${approved.length} estrategias aprobadas:`, defaultBatch);
   if (answer === null || !answer.trim()) return;
   const batchName = answer.trim();
 
@@ -1725,7 +1746,7 @@ async function saveAllApprovedBatch() {
 window.saveAllApprovedBatch = saveAllApprovedBatch;
 
 async function sendBatchToPortfolio() {
-  if (!state.candidates || state.candidates.length === 0) {
+  if (!(state.candidates||[]).some(c=>c.passed_filters!==false)) {
     alert('No hay estrategias aprobadas aún para enviar a portafolio.');
     return;
   }
@@ -1758,7 +1779,7 @@ async function sendBatchToPortfolio() {
   }
 
   // 3. Pre-select all these candidates in the portfolio creator
-  state.candidates.forEach(c => {
+  state.candidates.filter(c=>c.passed_filters!==false).forEach(c => {
     state.portfolioSelectedIds.add(c.strategy.id);
   });
 
@@ -2180,7 +2201,7 @@ async function renderPortfolioStrategyChecklist() {
     // Include any active candidates in engine if they aren't saved yet
     if (state.candidates && state.candidates.length > 0) {
       const savedIds = new Set(items.map(s => (s.strategy || s).id));
-      state.candidates.forEach(c => {
+      state.candidates.filter(c=>c.passed_filters!==false).forEach(c => {
         if (!savedIds.has(c.strategy.id)) {
           items.push(c);
         }

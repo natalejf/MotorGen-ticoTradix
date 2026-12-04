@@ -1,0 +1,12 @@
+{
+  "is_running": false,
+  "is_stopping": false,
+  "error": "",
+  "tested_count": 0,
+  "accepted_count": 0,
+  "discarded_count": 0,
+  "generation_step": 0,
+  "elapsed_seconds": 0.0,
+  "top_count": 0,
+  "best_portfolio": null
+}
